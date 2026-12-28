@@ -43,12 +43,12 @@ adds one:
     the CDN, googlevideo hops) and no audio bytes are read into memory.
   - Matching is strict on artist: a song with the right title by another artist is
     never played. Duration is compared when known.
-  - Lane order (`laneOrder`): NetEase HQ, YouTube Music, Qobuz HQ, JioSaavn, NetEase
-    lossy, Qobuz lossy, Tido. Lossy engines: NetEase lossy, JioSaavn, Qobuz lossy,
-    YouTube Music, Tido lossy: the 320 kbps AAC/MP3 lanes come first, then YouTube
-    Opus (~160 kbps, best quality per byte) as fallback. In HQ-first engines YouTube
-    Music is early because it has the largest catalogue and verifies title, artist
-    and length.
+  - Lane order (`laneOrder`): in HQ-first engines all HQ lanes come first (NetEase HQ,
+    Qobuz HQ, Tido HQ), then the lossy lanes (Qobuz lossy, NetEase lossy, JioSaavn,
+    YouTube Music). No lossy lane can use the HQ budget before a FLAC answer.
+    Lossy engines: NetEase lossy, JioSaavn, Qobuz lossy, YouTube Music, Tido lossy:
+    the 320 kbps AAC/MP3 lanes come first, then YouTube Opus (~160 kbps, best quality
+    per byte) as fallback.
   - Echo injects the network state. It is exposed as `myspoti.network.metered`
     (true on mobile data, false on Wi-Fi), so Nuvola Adaptive picks HQ on Wi-Fi
     and lossy on mobile data.
