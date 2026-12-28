@@ -803,7 +803,7 @@ var NETEASE_FAST = (function () {
       var foreground=track._nalivyPlaybackFirst===true&&track.ahead!==true&&track._nalivyLowCost!==true&&!forDownload;
       // Offline requests and full foreground playback may use the same bounded transport window.
       // Speculative playback still keeps its short window; search() preserves media time.
-      var data = catalogSearch(query,foreground&&Number(track._nalivyAudioBudgetMs)>=45000?3000:(foreground||forDownload)?2500:1700,'original',false);
+      var data = catalogSearch(query,foreground&&Number(track._nalivyAudioBudgetMs)>=45000?4000:(foreground||forDownload)?3000:2200,'original',false);
       var songs = data && data.result && data.result.songs;
       var complete=Array.isArray(songs),candidateCount=complete?songs.length:0;
       songs=complete?songs:[];
@@ -2945,13 +2945,13 @@ var NC_BRIDGES = (function () {
     // /search uses a tidy title + first artist so qbz-api answers in ~2-4 s instead of 5-9 s.
     function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
     if (resolveUrl) {
-      var resolved = httpJson(resolveUrl, deadline, null, 5000);
+      var resolved = httpJson(resolveUrl, deadline, null, 7000);
       if (resolved.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
       addResolved(resolved.data);
     }
     if (!matches.length) {
-      var search = httpJson(searchUrl, deadline, null, 3500);
+      var search = httpJson(searchUrl, deadline, null, 5000);
       if (search.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(search.status)) { coolDown(key, 45000); return null; }
       if (!search.data) { coolDown(key); return null; }
@@ -2964,7 +2964,7 @@ var NC_BRIDGES = (function () {
     // Three matched candidates are enough: every extra one costs the time of a stream call.
     for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
       for (var i = 0; i < cfg.tiers.length && deadline - Date.now() > 900; i++) {
-        var stream = httpJson(cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({ quality: cfg.tiers[i] }), deadline, null, 5000);
+        var stream = httpJson(cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({ quality: cfg.tiers[i] }), deadline, null, 7000);
         if (stream.status === 429) { coolDown(key, coolAfter(429, stream)); return null; }
         if (qobuzOutage(stream.status)) { coolDown(key, 45000); return null; }
         if (!stream.data) continue;
@@ -3066,7 +3066,7 @@ var NC_BRIDGES = (function () {
     var answers = [];
     var left = deadline - Date.now();
     if (left < 1500) return null;
-    var laneMs = Math.max(1200, Math.min(1800, Math.floor(left / 2)));
+    var laneMs = Math.max(1500, Math.min(2200, Math.floor(left / 2)));
     if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
       try {
         answers = myspoti.http.all(urls.map(function (u) {
@@ -3101,7 +3101,7 @@ var NC_BRIDGES = (function () {
     var q = queryOf(track);
     if (!q) return null;
     var r = httpJson(NE_SEARCH + '?' + query({ s: q, type: 1, limit: 8, offset: 0 }), deadline,
-      { 'Referer': 'https://music.163.com/' }, 3000);
+      { 'Referer': 'https://music.163.com/' }, 4000);
     var songs = r.data && r.data.result && r.data.result.songs;
     if (!songs || !songs.length) return null;
     var best = pickNe(songs, track);
@@ -3165,7 +3165,7 @@ var NC_BRIDGES = (function () {
     for (var i = 0; i < MONO_BASES.length; i++) {
       var base = MONO_BASES[i];
       if (cooled('mono:' + base) || deadline - Date.now() < 2200) continue;
-      var r = httpJson(base + '/search/tracks?' + query({ q: q, limit: 12 }), deadline, null, 1500);
+      var r = httpJson(base + '/search/tracks?' + query({ q: q, limit: 12 }), deadline, null, 2000);
       if (r.status === 401 || r.status === 403 || r.status === 429 || r.status >= 500 || r.status === 0) {
         coolDown('mono:' + base, 180000); continue;
       }
@@ -3234,7 +3234,7 @@ var NC_BRIDGES = (function () {
         var search = httpJson(cfg.base + '/search?' + query({
           q: q || clean(track.isrc), quality: cfg.tiers[0], exactQuality: 'false',
           videosEnabled: 'false', hideExplicit: 'false'
-        }), deadline, null, 1800);
+        }), deadline, null, 2500);
         if (!search.data || !search.data.tracks) {
           // Only a real outage (403, 429, 5xx, no answer) sets Tido aside; a valid
           // catalogue without a match is a normal miss and must not arm a cooldown.
@@ -3248,7 +3248,7 @@ var NC_BRIDGES = (function () {
             for (var i = 0; i < cfg.tiers.length && deadline - Date.now() > 900; i++) {
               var stream = httpJson(cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({
                 quality: cfg.tiers[i], exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false'
-              }), deadline, null, 1800);
+              }), deadline, null, 2500);
               if (stream.status === 429) { coolDown(key, coolAfter(429, stream)); return null; }
               if (!stream.data) continue;
               var media = mediaFrom(cfg.provider, stream.data, matches[m], track);
@@ -3355,12 +3355,12 @@ var NC_BRIDGES = (function () {
       adaptive: {
         key: 'adaptive', label: 'Nuvola Adaptive',
         order: HQ_ORDER,
-        budget: 15000, aheadBudget: 9000, saveData: false, hqWindow: 13500
+        budget: 18000, aheadBudget: 10000, saveData: false, hqWindow: 15000
       },
       hq: {
         key: 'hq', label: 'Nuvola HQ',
         order: HQ_ORDER,
-        budget: 15000, aheadBudget: 9000, saveData: false, hqWindow: 14000
+        budget: 18000, aheadBudget: 10000, saveData: false, hqWindow: 16000
       },
       lossy: {
         key: 'lossy', label: 'Nuvola Lossy',
