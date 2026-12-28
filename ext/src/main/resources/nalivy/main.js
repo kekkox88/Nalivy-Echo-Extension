@@ -710,19 +710,6 @@ var NETEASE_FAST = (function () {
       return samples/sampleRate;
     }catch(ignored){return 0;}
   }
-  function neteaseFlacProbe(url,deadline){
-    if(!neteaseMediaHost(url)||!myspoti.http||typeof myspoti.http.get!=='function'||deadline-Date.now()<550)return 'inconclusive';
-    try{
-      var r=myspoti.http.get(url,{base64Range:true,headers:{Range:'bytes=0-3',Accept:'audio/flac'},timeout:Math.min(900,deadline-Date.now()-100)});
-      var status=Number(r&&r.status)||0;
-      if(/^(401|403|404|410)$/.test(String(status)))return 'rejected';
-      if(!r||r.error||status!==206)return 'inconclusive';
-      var headers=r.headers||{},cr=String(headers['content-range']||headers['Content-Range']||'');
-      var m=/^bytes\s+0-3\/(\d+)$/i.exec(cr);
-      if(!m||Number(m[1])<=4)return 'inconclusive';
-      return r.body==='ZkxhQw=='?'verified':'rejected';
-    }catch(ignored){return 'inconclusive';}
-  }
   // Anonymous standard NetEase path, only with explicit rights evidence.
   // Do not use unblock, alternate IP, shared account credentials, or preview.
   function neteaseDirectAllowed(track){
@@ -2954,17 +2941,9 @@ var NC_BRIDGES = (function () {
       var list = pick(track, data.tracks);
       for (var f = 0; f < list.length && matches.length < 6; f++) matches.push(list[f]);
     }
-    function jsonOf(r) {
-      if (!r || r.error || !r.ok) return null;
-      try { return r.json(); } catch (e) { return null; }
-    }
-    // /resolve and /search start together when the host can run them in parallel (http.all),
-    // so a slow /resolve does not cost the lane its stream time. Otherwise /resolve first.
-    // qbz-api.fly.dev answers in 1.5-5 s: give /resolve and /search the time the lane has
-    // (as Qobuz-Bridge-Revera does), keeping room for the /stream call that follows.
-    function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
     // /resolve first (fast, Qobuz-Bridge style); /search only if /resolve found nothing.
     // /search uses a tidy title + first artist so qbz-api answers in ~2-4 s instead of 5-9 s.
+    function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
     if (resolveUrl) {
       var resolved = httpJson(resolveUrl, deadline, null, 5000);
       if (resolved.status === 429) { coolDown(key, 60000); return null; }
@@ -2980,7 +2959,7 @@ var NC_BRIDGES = (function () {
     }
     if (matches.length) {
       matches.sort(function (a, b) { return b.score - a.score; });
-      matches = matches.slice(0, 5);
+      matches = matches.slice(0, 3);
     }
     // Three matched candidates are enough: every extra one costs the time of a stream call.
     for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
