@@ -684,6 +684,32 @@ var NETEASE_FAST = (function () {
     return {kbps:estimate,preview:preview};
   }
   function neteaseMediaHost(url){return /^https:\/\/(?:[a-z0-9-]+\.)*music\.126\.net(?::443)?\//i.test(String(url||''));}
+  var B64CHARS='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function neteaseB64Bytes(b64){
+    var s=String(b64||'').replace(/[^A-Za-z0-9+/=]/g,''),out=[];
+    for(var i=0;i+3<s.length;i+=4){
+      var a=B64CHARS.indexOf(s.charAt(i)),b=B64CHARS.indexOf(s.charAt(i+1)),c=s.charAt(i+2)==='='?-1:B64CHARS.indexOf(s.charAt(i+2)),e=s.charAt(i+3)==='='?-1:B64CHARS.indexOf(s.charAt(i+3));
+      if(a<0||b<0)break;
+      var n=(a<<18)|(b<<12)|((c<0?0:c)<<6)|(e<0?0:e);
+      out.push((n>>16)&255);if(c>=0)out.push((n>>8)&255);if(e>=0)out.push(n&255);
+    }
+    return out;
+  }
+  // Length in seconds of a FLAC stream from its first 64 bytes (STREAMINFO total samples).
+  // Returns 0 when it cannot be read; a 0 never rejects a candidate.
+  function neteaseFlacSeconds(url,deadline){
+    if(!neteaseMediaHost(url)||!myspoti.http||typeof myspoti.http.get!=='function'||deadline-Date.now()<900)return 0;
+    try{
+      var r=myspoti.http.get(url,{base64Range:true,headers:{Range:'bytes=0-63',Accept:'audio/flac'},timeout:Math.min(700,deadline-Date.now()-300)});
+      if(!r||r.error||Number(r.status)!==206)return 0;
+      var b=neteaseB64Bytes(r.body);
+      if(b.length<34||b[0]!==0x66||b[1]!==0x4c||b[2]!==0x61||b[3]!==0x43)return 0;
+      var sampleRate=(b[18]<<12)|(b[19]<<4)|(b[20]>>4);
+      var samples=(b[21]&0x0f)*4294967296+b[22]*16777216+b[23]*65536+b[24]*256+b[25];
+      if(!sampleRate||sampleRate>1048575||!(samples>0))return 0;
+      return samples/sampleRate;
+    }catch(ignored){return 0;}
+  }
   function neteaseFlacProbe(url,deadline){
     if(!neteaseMediaHost(url)||!myspoti.http||typeof myspoti.http.get!=='function'||deadline-Date.now()<550)return 'inconclusive';
     try{
@@ -948,6 +974,21 @@ var NETEASE_FAST = (function () {
         candidateLog('admission','codec-rejected');
         try{myspoti.log('[NETEASE-CODEC] requested='+(compressedOnly?'aac':'flac')+' declared='+actualCodec+' evidence='+codecEvidence.source);}catch(ignored){}
         continue;
+      }
+      // Wrong-audio guard: the FLAC header (STREAMINFO) carries the real length.
+      // A URL that serves a different recording (e.g. the same title by another
+      // artist) is refused, so the next lane (Qobuz FLAC) can play the right song.
+      var wantMs=Number(matches[j].duration||0)||targetMs;
+      if (wantMs>0) {
+        var flacSec=neteaseFlacSeconds(url,deadline);
+        if (flacSec>0) {
+          var drift=Math.abs(flacSec*1000-wantMs);
+          if (drift>Math.max(4000,Math.min(NALIVY_CORE_MATCH.toleranceMs(track),6000))) {
+            candidateLog('admission','duration-mismatch');
+            try{myspoti.log('[NETEASE-AUDIO] wrong-audio rejected id='+candidateId+' file_ms='+Math.round(flacSec*1000)+' want_ms='+Math.round(wantMs));}catch(ignored){}
+            continue;
+          }
+        }
       }
       var bits=Number(d.bitDepth || d.bit_depth || d.bits || 0);
       var rate=Number(d.sampleRate || d.sample_rate || d.samplingRate || 0);
@@ -2924,7 +2965,7 @@ var NC_BRIDGES = (function () {
     function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
     if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
       var left = deadline - Date.now();
-      var to = Math.max(1200, Math.min(5000, Math.floor(left - 1800)));
+      var to = Math.max(1200, Math.min(8500, Math.floor(left - 1500)));
       var reqs = [];
       if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json', 'User-Agent': UA }, timeout: to });
       reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json', 'User-Agent': UA }, timeout: to });
@@ -2942,13 +2983,13 @@ var NC_BRIDGES = (function () {
       }
     } else {
       if (resolveUrl) {
-        var resolved = httpJson(resolveUrl, deadline, null, 5000);
+        var resolved = httpJson(resolveUrl, deadline, null, 8000);
         if (resolved.status === 429) { coolDown(key, 60000); return null; }
         if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
         addResolved(resolved.data);
       }
       if (!matches.length) {
-        var search = httpJson(searchUrl, deadline, null, 4500);
+        var search = httpJson(searchUrl, deadline, null, 7500);
         if (search.status === 429) { coolDown(key, 60000); return null; }
         if (qobuzOutage(search.status)) { coolDown(key, 45000); return null; }
         if (!search.data) { coolDown(key); return null; }
@@ -3345,19 +3386,19 @@ var NC_BRIDGES = (function () {
     //   Nuvola HQ       -> always FLAC first (Hi-Res); lossy only as rescue after the HQ window.
     //   Nuvola Lossy    -> lossy only, never FLAC.
     // NC_LANE_RANK records real latencies and moves the lane that worked to the front.
-    var HQ_ORDER = ['qobuz-hq', 'netease-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
+    var HQ_ORDER = ['netease-hq', 'qobuz-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
     var LOSSY_ORDER = ['qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
     var HQ_LANES = { 'qobuz-hq': true, 'tido-hq': true, 'netease-hq': true };
     var ENGINES = {
       adaptive: {
         key: 'adaptive', label: 'Nuvola Adaptive',
         order: HQ_ORDER,
-        budget: 15000, aheadBudget: 9000, saveData: false, hqWindow: 11000
+        budget: 15000, aheadBudget: 9000, saveData: false, hqWindow: 13500
       },
       hq: {
         key: 'hq', label: 'Nuvola HQ',
         order: HQ_ORDER,
-        budget: 15000, aheadBudget: 9000, saveData: false, hqWindow: 12000
+        budget: 15000, aheadBudget: 9000, saveData: false, hqWindow: 14000
       },
       lossy: {
         key: 'lossy', label: 'Nuvola Lossy',
@@ -3371,7 +3412,7 @@ var NC_BRIDGES = (function () {
       }
     };
     var DEFAULT_CAPS = {
-      'qobuz-hq': 8000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
+      'qobuz-hq': 10000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
       'netease-hq': 3500, 'netease-lossy': 3500, jiosaavn: 2500, youtube: 6000
     };
     var ENGINE_CAPS = {
@@ -3823,6 +3864,17 @@ var NC_BRIDGES = (function () {
       var limit = NC_ENGINES.isHqLane(lane) ? windowEnd : deadline;
       var cap = NC_ENGINES.laneCap(lane, engine);
       var till = Math.min(limit, Date.now() + cap);
+      // Keep a slice of the budget for the HQ lanes that come after this one: a slow
+      // lane (Qobuz answers in 5-9 s) must not starve the faster FLAC lanes (NetEase,
+      // Tido), especially when the host gives a short budget for a picked song.
+      if (NC_ENGINES.isHqLane(lane)) {
+        var hqAfter = 0;
+        for (var h = i + 1; h < order.length; h++) if (NC_ENGINES.isHqLane(order[h])) hqAfter++;
+        if (hqAfter > 0) {
+          var reserve = Math.min(hqAfter * 1800, Math.max(0, deadline - Date.now() - 1200));
+          till = Math.min(till, deadline - reserve);
+        }
+      }
       var slice = till - Date.now();
       // No time left in the window: skip the lane without marking it as failed.
       if (slice < 900) continue;
