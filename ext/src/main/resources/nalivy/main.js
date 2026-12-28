@@ -1149,7 +1149,7 @@ var NALIVY_CORE_MATCH = (function () {
     if (tSim < 0.80) return null;
     // Without a wanted artist there is nothing to compare: stay neutral instead of guessing.
     var aSim = hasArtist(track) ? artistSim(track.artist || track.artists, cand.artists || cand.artist) : 0.7;
-    if (aSim < 0.62) return null;
+    if (aSim < 0.45) return null;
     var wantEd = edition(wantTitle), candEd = edition(candTitle);
     if (candEd && candEd !== wantEd) return null;
     var wd = Number(track.durationMs || 0), cd = Number(cand.durationMs || 0);
@@ -2857,8 +2857,8 @@ var NC_BRIDGES = (function () {
         if (track && track.durationMs && mapped2.duration && Math.abs(durDiff) > tol) continue;
         var isrcMatch = !!(track.isrc && mapped2.isrc && String(track.isrc).toUpperCase() === String(mapped2.isrc).toUpperCase());
         if (!isrcMatch) {
-          if (tScore < 0.90) continue;
-          if (hasWantedArtist && aScore < 0.55) continue;
+          if (tScore < 0.85) continue;
+          if (hasWantedArtist && aScore < 0.40) continue;
         }
         var score2 = Math.round(tScore * 70 + aScore * 20 + (isrcMatch ? 10 : 0));
         best.push({ item: mapped2, score: Math.min(100, score2), isrcMatched: isrcMatch });
@@ -2939,7 +2939,7 @@ var NC_BRIDGES = (function () {
     if (isrc) rp.isrc = isrc;
     if (Number(track.durationMs || 0) > 0) rp.durationMs = Math.round(Number(track.durationMs));
     var resolveUrl = (rp.title && rp.artist) ? cfg.base + '/resolve?' + query(rp) : '';
-    var searchUrl = cfg.base + '/search?' + query({ q: q || isrc, limit: 15 });
+    var searchUrl = cfg.base + '/search?' + query({ q: (tidyTitle(track.title) + ' ' + firstArtist(track)).slice(0, 240), limit: 15 });
     function addResolved(data) {
       var item = data && (data.item || data.track);
       if (!item) return;
@@ -2963,38 +2963,20 @@ var NC_BRIDGES = (function () {
     // qbz-api.fly.dev answers in 1.5-5 s: give /resolve and /search the time the lane has
     // (as Qobuz-Bridge-Revera does), keeping room for the /stream call that follows.
     function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
-    if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
-      var left = deadline - Date.now();
-      var to = Math.max(1200, Math.min(8500, Math.floor(left - 1500)));
-      var reqs = [];
-      if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json', 'User-Agent': UA }, timeout: to });
-      reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json', 'User-Agent': UA }, timeout: to });
-      var answers = [];
-      try { answers = myspoti.http.all(reqs); } catch (e) { answers = []; }
-      var off = resolveUrl ? 1 : 0;
-      if (resolveUrl && answers[0] && answers[0].status === 429) { coolDown(key, 60000); return null; }
-      if (answers[off] && answers[off].status === 429) { coolDown(key, 60000); return null; }
-      addResolved(jsonOf(answers[0]));
-      addSearch(jsonOf(answers[off]));
-      if (!matches.length && ((answers[0] && qobuzOutage(answers[0].status)) || (answers[off] && qobuzOutage(answers[off].status)))) {
-        coolDown(key, 45000);
-        try { myspoti.log('[NC-QOBUZ] result=outage status=' + ((answers[off] && answers[off].status) || (answers[0] && answers[0].status) || 0)); } catch (ignored) {}
-        return null;
-      }
-    } else {
-      if (resolveUrl) {
-        var resolved = httpJson(resolveUrl, deadline, null, 8000);
-        if (resolved.status === 429) { coolDown(key, 60000); return null; }
-        if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
-        addResolved(resolved.data);
-      }
-      if (!matches.length) {
-        var search = httpJson(searchUrl, deadline, null, 7500);
-        if (search.status === 429) { coolDown(key, 60000); return null; }
-        if (qobuzOutage(search.status)) { coolDown(key, 45000); return null; }
-        if (!search.data) { coolDown(key); return null; }
-        addSearch(search.data);
-      }
+    // /resolve first (fast, Qobuz-Bridge style); /search only if /resolve found nothing.
+    // /search uses a tidy title + first artist so qbz-api answers in ~2-4 s instead of 5-9 s.
+    if (resolveUrl) {
+      var resolved = httpJson(resolveUrl, deadline, null, 5000);
+      if (resolved.status === 429) { coolDown(key, 60000); return null; }
+      if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
+      addResolved(resolved.data);
+    }
+    if (!matches.length) {
+      var search = httpJson(searchUrl, deadline, null, 3500);
+      if (search.status === 429) { coolDown(key, 60000); return null; }
+      if (qobuzOutage(search.status)) { coolDown(key, 45000); return null; }
+      if (!search.data) { coolDown(key); return null; }
+      addSearch(search.data);
     }
     if (matches.length) {
       matches.sort(function (a, b) { return b.score - a.score; });
@@ -3297,18 +3279,19 @@ var NC_BRIDGES = (function () {
         }
       }
     }
-    // 2) Fallbacks from Tido-Bridge-Revera 1.3.1: Monochrome, then NetEase direct + Meting, then GD Studio.
-    if (deadline - Date.now() < 1500) return null;
-    var mono = monoResolve(track, deadline);
-    if (mono) {
-      try { myspoti.log('[NC-TIDO] result=found via=monochrome ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
-      return mono;
-    }
-    if (deadline - Date.now() < 1500) { try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
+    // 2) Fallbacks from Tido-Bridge-Revera 1.3.1: NetEase direct + Meting first (fast, ~1.6-2.7 s),
+    //    then Monochrome, then GD Studio. Meting is the fastest HQ source, so try it before Monochrome.
+    if (deadline - Date.now() < 1200) return null;
     var ne = fallbackNetEase(lossy, track, deadline);
     if (ne) {
       try { myspoti.log('[NC-TIDO] result=found via=netease-meting ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
       return ne;
+    }
+    if (deadline - Date.now() < 1200) { try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
+    var mono = monoResolve(track, deadline);
+    if (mono) {
+      try { myspoti.log('[NC-TIDO] result=found via=monochrome ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
+      return mono;
     }
     if (!lossy) {
       var gd = fallbackGd(track, deadline);
