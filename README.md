@@ -1,0 +1,113 @@
+# Nalivy Core — Echo Neptune extension
+
+Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
+(`main.js` 1.3.8, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+engine) and exposes its approved sources:
+
+- Qobuz (HQ FLAC / lossy MP3)
+- Tido (HQ FLAC / lossy AAC)
+- NetEase (HQ FLAC / lossy AAC-MP3)
+- JioSaavn (lossy AAC/MP3)
+- YouTube Music (lossy AAC/Opus). YouTube Video is off: it needs the video bridge
+  (NewPipeExtractor), which Echo does not have.
+
+Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
+Arcod is no longer in this extension (it is a separate extension in Nalivy).
+
+## How it works
+
+`main.js` is a Nalivy extension script. It expects a `myspoti` host object with
+`http`, `settings`, `storage`, `util` (SHA-1, SHA-256, sleep), `network`, `log`,
+`provide` and `on`. Echo extensions have no JavaScript engine, so this extension
+adds one:
+
+- `ext/.../NalivyJsHost.java` — Rhino host, `myspoti` bridge, blocking HTTP client,
+  and calls to the `audio-source` / `download-source` hooks.
+- `ext/.../MainJs.java` — generated copy of `base/nalivy-core/main.js` (chunked Java
+  string, so the script is always inside the APK). Regenerate it with
+  `python tools/gen_mainjs.py`.
+- `ext/.../NalivyCoreExtension.kt` — Echo `TrackClient` + `SearchFeedClient` +
+  `NetworkConnectionProvider`:
+  - `loadSearchFeed(query)` returns candidate tracks that split the query into
+    title + artist (Combine sends `"Title Artist"` and keeps the candidate that
+    matches the metadata track). One YouTube Music search (`yt-durations` hook)
+    reads the real track length for the candidates whose title and artist match
+    strictly, so Combine and the audio lanes also check durations.
+  - `loadTrack(track)` returns one server streamable with the track metadata in
+    its extras.
+  - `loadStreamableMedia(streamable)` calls `audio-source` (or `download-source`
+    when downloading) and maps the answer to an Echo HTTP source.
+  - It sends the same time budget fields as the Nalivy app (`_nalivyAudioBudgetMs`,
+    `_nalivyAudioDeadline`, `_nalivyPlaybackFirst`; audio budget 14 s).
+  - Host HTTP does not follow redirects: 3xx answers keep `Location` (Meting 302 to
+    the CDN, googlevideo hops) and no audio bytes are read into memory.
+  - Matching is strict on artist: a song with the right title by another artist is
+    never played. Duration is compared when known.
+  - Lane order (`laneOrder`): NetEase HQ, YouTube Music, Qobuz HQ, JioSaavn, NetEase
+    lossy, Qobuz lossy, Tido. Lossy engines: NetEase lossy, JioSaavn, Qobuz lossy,
+    YouTube Music, Tido lossy: the 320 kbps AAC/MP3 lanes come first, then YouTube
+    Opus (~160 kbps, best quality per byte) as fallback. In HQ-first engines YouTube
+    Music is early because it has the largest catalogue and verifies title, artist
+    and length.
+  - Echo injects the network state. It is exposed as `myspoti.network.metered`
+    (true on mobile data, false on Wi-Fi), so Nuvola Adaptive picks HQ on Wi-Fi
+    and lossy on mobile data.
+
+## Use with Combine (recommended)
+
+1. Install and enable a metadata extension (for example Deezer, YouTube Music or Spotify).
+2. Install this extension (`NalivyCore-*.eapk`) in Echo: Extensions → import file.
+3. Enable it, then open **Combine** settings:
+   - Metadata Extension: your metadata provider.
+   - Preferred Stream Extension: **Nalivy Core**.
+4. Play a song. Combine searches Nalivy Core, matches title and artist, and plays
+   the audio that Nalivy Core resolves (HQ first on Wi-Fi with Nuvola Adaptive).
+
+## Icon
+
+Echo Neptune shows the extension icon from the `icon_url` metadata value
+(`extIconUrl` in `gradle.properties`). It must be a reachable image URL; the
+local APK icon (`app/src/main/res/drawable-nodpi/ic_extension.png`) is not used
+by Echo Neptune. The value points to `icon.png` in this public repository.
+
+## Settings
+
+- Engine and quality (Nuvola Adaptive, Nuvola HQ, Nuvola Lossy)
+- Follow Echo quality (default off): when on, Echo's Stream Quality and Unmetered
+  Stream Quality pick the engine. highest = Nuvola HQ, medium = Nuvola Adaptive,
+  lowest = Nuvola Lossy. On Wi-Fi the unmetered value wins when it is not "off".
+- Song cache
+- One switch per source (Qobuz, Tido, NetEase, JioSaavn, YTM). Tido is off by
+  default in Echo: its search often answers 403 and mostly repeats NetEase.
+- Debug log
+
+Smart Queue is off in Echo: Echo gives no hook to prepare the next queue song.
+The script still accepts the `smartQueue` setting for future use.
+
+Lane cooldown, lane ranking and the song cache stay active: the script storage
+is the SharedPreferences of this extension.
+
+## Build
+
+```bash
+./gradlew :ext:test :app:assembleDebug
+cp app/build/outputs/apk/debug/app-debug.apk NalivyCore.eapk
+```
+
+The GitHub workflow in `.github/workflows/build.yml` runs the same steps and uploads
+the `.eapk` artifact.
+
+## Update the script
+
+Copy `base/nalivy-core/main.js` from Nalivy into `ext/src/main/resources/nalivy/main.js`
+and regenerate `MainJs.java`:
+
+```bash
+python tools/gen_mainjs.py [path/to/main.js]
+```
+
+## Credits and license
+
+Nalivy Core, derived from Aura Eclipse · Nuvola, by kekkox88 and contributors.
+YouTube Music / Video part: YouTube Music Download Helper, Copyright (C) 2026 y-exe.
+GPL-3.0 — see `LICENSE.md` and the header inside `main.js`.
