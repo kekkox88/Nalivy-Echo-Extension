@@ -2675,7 +2675,7 @@ var NC_YTM = (function () {
  * ─────────────────────────────────────────────────────────────────────────────────── */
 var NC_BRIDGES = (function () {
   'use strict';
-  var QOBUZ_HQ = { base: 'https://qbz-api.fly.dev/qobuz/61191d', provider: 'Qobuz', tiers: ['hi-res-24', 'hi-res', 'lossless'] };
+     var QOBUZ_HQ = { base: 'https://qbz-api.fly.dev/qobuz/61191d', provider: 'Qobuz', tiers: ['hi-res', 'lossless'] };
   var QOBUZ_LOSSY = { base: 'https://qbz-api.fly.dev/qobuz/2ebaba', provider: 'Qobuz', tiers: ['mp3'] };
   var TIDO_HQ = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/1b744751b50e47b3b43c6974a3efe602', provider: 'Tido', tiers: ['HIRES', 'LOSSLESS'], lossy: false };
   var TIDO_LOSSY = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/b5b972aa6e264584b13b2b099397c6dc', provider: 'Tido', tiers: ['HIGH', 'LOW'], lossy: true };
@@ -2918,6 +2918,11 @@ var NC_BRIDGES = (function () {
     var start = Date.now();
     if (cooled(key)) return null;
     var q = queryOf(track);
+    var _missKey = 'qobuz_miss_v1';
+    var _trackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0)).toLowerCase();
+    if (!(track && track._nalivyRefresh === true)) {
+      try { var _mm = myspoti.storage.get(_missKey) || {}; if (Number(_mm[_trackId]) > Date.now()) return null; } catch (ignored) {}
+    }
     var isrc = clean(track.isrc).toUpperCase();
     if (!q && !isrc) return null;
     var matches = [];
@@ -2926,7 +2931,7 @@ var NC_BRIDGES = (function () {
     if (isrc) rp.isrc = isrc;
     if (Number(track.durationMs || 0) > 0) rp.durationMs = Math.round(Number(track.durationMs));
     var resolveUrl = (rp.title && rp.artist) ? cfg.base + '/resolve?' + query(rp) : '';
-    var searchUrl = cfg.base + '/search?' + query({ q: (tidyTitle(track.title) + ' ' + firstArtist(track)).slice(0, 240), limit: 15 });
+    var searchUrl = cfg.base + '/search?' + query({ q: (tidyTitle(track.title) + ' ' + firstArtist(track)).slice(0, 240), limit: 8 });
     function addResolved(data) {
       var item = data && (data.item || data.track);
       if (!item) return;
@@ -2944,14 +2949,38 @@ var NC_BRIDGES = (function () {
     // /resolve first (fast, Qobuz-Bridge style); /search only if /resolve found nothing.
     // /search uses a tidy title + first artist so qbz-api answers in ~2-4 s instead of 5-9 s.
     function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
-    if (resolveUrl) {
-      var resolved = httpJson(resolveUrl, deadline, null, 7000);
+    // /resolve and /search run in parallel when the host supports http.all, so a slow
+    // /resolve does not delay /search (and vice versa). Otherwise they stay sequential.
+    var resolved = null, search = null;
+    if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
+      var reqs = [];
+      if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json' }, timeout: 7000 });
+      reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json' }, timeout: 5000 });
+      try {
+        var allRes = myspoti.http.all(reqs);
+        if (resolveUrl) resolved = allRes && allRes[0];
+        search = allRes && allRes[resolveUrl ? 1 : 0];
+        // normalise to the httpJson shape
+        var norm = function (r) {
+          if (!r) return { data: null, status: 0, headers: null };
+          var st = Number(r.status) || 0;
+          if (st === 0 && r.ok) st = 200;
+          var d = null;
+          try { d = (typeof r.json === 'function') ? r.json() : r.data; } catch (e) { d = r.data || null; }
+          return { data: d, status: st, headers: r.headers || null };
+        };
+        if (resolveUrl) resolved = norm(resolved);
+        search = norm(search);
+      } catch (e) { resolved = null; search = null; }
+    }
+    if (resolveUrl && !resolved) resolved = httpJson(resolveUrl, deadline, null, 7000);
+    if (!search) search = httpJson(searchUrl, deadline, null, 5000);
+    if (resolveUrl && resolved) {
       if (resolved.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
       addResolved(resolved.data);
     }
-    if (!matches.length) {
-      var search = httpJson(searchUrl, deadline, null, 5000);
+    if (!matches.length && search) {
       if (search.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(search.status)) { coolDown(key, 45000); return null; }
       if (!search.data) { coolDown(key); return null; }
@@ -2974,6 +3003,9 @@ var NC_BRIDGES = (function () {
           return media;
         }
       }
+    }
+    if (matches.length === 0) {
+      try { var _mm2 = myspoti.storage.get(_missKey) || {}; _mm2[_trackId] = Date.now() + 60000; myspoti.storage.set(_missKey, _mm2); } catch (ignored) {}
     }
     try { myspoti.log('[NC-QOBUZ] result=miss matches=' + matches.length + ' ms=' + (Date.now() - start)); } catch (ignored) {}
     return null;
@@ -3100,7 +3132,7 @@ var NC_BRIDGES = (function () {
   function fallbackNetEase(lossy, track, deadline) {
     var q = queryOf(track);
     if (!q) return null;
-    var r = httpJson(NE_SEARCH + '?' + query({ s: q, type: 1, limit: 8, offset: 0 }), deadline,
+    var r = httpJson(NE_SEARCH + '?' + query({ s: q, type: 1, limit: 5, offset: 0 }), deadline,
       { 'Referer': 'https://music.163.com/' }, 4000);
     var songs = r.data && r.data.result && r.data.result.songs;
     if (!songs || !songs.length) return null;
@@ -3167,7 +3199,7 @@ var NC_BRIDGES = (function () {
       if (cooled('mono:' + base) || deadline - Date.now() < 2200) continue;
       var r = httpJson(base + '/search/tracks?' + query({ q: q, limit: 12 }), deadline, null, 2000);
       if (r.status === 401 || r.status === 403 || r.status === 429 || r.status >= 500 || r.status === 0) {
-        coolDown('mono:' + base, 180000); continue;
+        coolDown('mono:' + base, 300000); continue;
       }
       if (!r.data) continue;
       return { base: base, tracks: Object.prototype.toString.call(r.data.tracks) === '[object Array]' ? r.data.tracks : [] };
@@ -3226,6 +3258,11 @@ var NC_BRIDGES = (function () {
     var lossy = cfg.lossy === true;
     var rec = cachedRec(track, lossy);
     if (rec) return rec;
+    var _tmissKey = 'tido_miss_v1';
+    var _ttrackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0)).toLowerCase();
+    if (!(track && track._nalivyRefresh === true)) {
+      try { var _tmm = myspoti.storage.get(_tmissKey) || {}; if (Number(_tmm[_ttrackId]) > Date.now()) return null; } catch (ignored) {}
+    }
     var tidoStart = Date.now();
     // 1) Tido manifest endpoint, when it is not cooling down.
     if (!cooled(key)) {
@@ -3240,7 +3277,7 @@ var NC_BRIDGES = (function () {
           // catalogue without a match is a normal miss and must not arm a cooldown.
           var st = Number(search.status) || 0;
           if (st === 403 || st === 429 || st >= 500 || st === 0) {
-            coolDown(key, coolAfter(st, search, 180000));
+            coolDown(key, coolAfter(st, search, 300000));
           }
         } else {
           var matches = pick(track, search.data.tracks);
@@ -3276,6 +3313,7 @@ var NC_BRIDGES = (function () {
       var gd = fallbackGd(track, deadline);
       if (gd) { try { myspoti.log('[NC-TIDO] result=found via=gdstudio ms=' + (Date.now() - tidoStart)); } catch (ignored) {} return gd; }
     }
+    try { var _tmm2 = myspoti.storage.get(_tmissKey) || {}; _tmm2[_ttrackId] = Date.now() + 60000; myspoti.storage.set(_tmissKey, _tmm2); } catch (ignored) {}
     try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
     return null;
   }
