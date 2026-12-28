@@ -3355,12 +3355,12 @@ var NC_BRIDGES = (function () {
       adaptive: {
         key: 'adaptive', label: 'Nuvola Adaptive',
         order: HQ_ORDER,
-        budget: 18000, aheadBudget: 10000, saveData: false, hqWindow: 15000
+        budget: 18000, aheadBudget: 12000, saveData: false, hqWindow: 15000
       },
       hq: {
         key: 'hq', label: 'Nuvola HQ',
         order: HQ_ORDER,
-        budget: 18000, aheadBudget: 10000, saveData: false, hqWindow: 16000
+        budget: 18000, aheadBudget: 12000, saveData: false, hqWindow: 16000
       },
       lossy: {
         key: 'lossy', label: 'Nuvola Lossy',
@@ -3444,9 +3444,9 @@ var NC_BRIDGES = (function () {
   /* ── NC_CACHE ────────────────────────────────────────────────────────────────────── */
   var NC_CACHE = (function () {
     var STORE_KEY = 'nc_audio_cache_v1';
-    var TTL_MS = 20 * 60 * 1000;   // longest life of a cached address
-    var MAX_ENTRIES = 60;          // bounded store: 60 entries, least-recently-used eviction
-    var MIN_LEFT_MS = 8000;        // do not hand out an address about to expire
+    var TTL_MS = 30 * 60 * 1000;   // longest life of a cached address
+    var MAX_ENTRIES = 100;         // bounded store: 100 entries, least-recently-used eviction
+    var MIN_LEFT_MS = 5000;        // do not hand out an address about to expire
     var mem = null;
 
     function enabled() { return settingOn('cacheSongs', true); }
@@ -3535,7 +3535,7 @@ var NC_BRIDGES = (function () {
 
   /* ── NC_QUEUE · Smart Queue (Gastone, rolling 1+2) ────────────────────────────────── */
   var NC_QUEUE = (function () {
-    var AHEAD = 2;      // at most two upcoming songs are tracked/warmed
+    var AHEAD = 3;      // at most three upcoming songs are tracked/warmed
     var next = [];      // [{ uri, title, artist }]
     function enabled() { return settingOn('smartQueue', true); }
     function keyOf(t) {
