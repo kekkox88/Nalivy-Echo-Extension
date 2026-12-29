@@ -901,7 +901,7 @@ var NETEASE_FAST = (function () {
       var lastMiss = urlMisses[urlKey] || 0,stamp=Date.now();
       if(!force&&((lastMiss&&stamp>=lastMiss&&stamp-lastMiss<URL_MISS_MS)||sharedEvidence('netease_url_absence_v1',urlHash,stamp))){try{myspoti.log('[NETEASE-AUDIO] result=confirmed-url-absence-cache-hit quality='+(compressedOnly?'aac':'flac'));}catch(ignored){}NC_DEV_WRITE('[WHALE268] NetEase URL: negativo in cache, nuova richiesta saltata');continue;}
       if (lastMiss) delete urlMisses[urlKey];
-      var urlStart=Date.now(),urlOutcome={},urlCap=1900;
+      var urlStart=Date.now(),urlOutcome={},urlCap=2500;
       // Only foreground coverage may borrow unused lane time. Preserve the
       // caller deadline, a small return margin and one possible second ID.
       if(track._nalivyPlaybackFirst===true&&track.ahead!==true&&track._nalivyLowCost!==true&&!forDownload){
@@ -3773,7 +3773,7 @@ var NC_BRIDGES = (function () {
     var DEFAULT_CAPS = {
       neptune: 3500,
       'qobuz-hq': 10000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
-      'netease-hq': 3500, 'netease-lossy': 3500, jiosaavn: 3000, youtube: 6000
+      'netease-hq': 4000, 'netease-lossy': 3500, jiosaavn: 3000, youtube: 6000
     };
     var ENGINE_CAPS = {
       lossy: { 'qobuz-lossy': 6000, 'tido-lossy': 5000, 'netease-lossy': 5000, jiosaavn: 4500, youtube: 9000 }
@@ -4038,12 +4038,13 @@ var NC_BRIDGES = (function () {
     var STORE_KEY = 'nc_lane_latency_v1', loaded = false, stats = {};
     var MAX_AGE = 10 * 60 * 1000, MAX_ENTRIES = 12;
     // HQ lanes need a useful minimum too. The NetEase FLAC lane reserves 1500 ms of its
-    // deadline for the stream URL: with a cap of 2450 ms (one failure) the catalogue search
+    // deadline for the stream URL: 4000 ms leaves 2500 ms for the catalogue search (cold
+    // catalogues need ~2 s). With a cap of 2450 ms (one failure) the catalogue search
     // got 950 ms, timed out, counted as a second failure (cap 1750 ms) and then answered
     // BUDGET_EXHAUSTED with no request at all, so JioSaavn AAC played where NetEase FLAC
     // exists. Qobuz needs its 6-9 s window; Tido needs its host + fallback time.
     var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'tido-lossy': 2400, 'qobuz-lossy': 3000,
-      'netease-hq': 3500, 'qobuz-hq': 8000, 'tido-hq': 4000 };
+      'netease-hq': 4000, 'qobuz-hq': 8000, 'tido-hq': 4000 };
     function load() {
       if (loaded) return;
       loaded = true;
@@ -4452,7 +4453,9 @@ var NC_BRIDGES = (function () {
         // NetEase 2 s) rested the lane and after one song all HQ lanes fell behind lossy.
         var used = Date.now() - laneStart;
         if (used >= cap - 400 || !hqLane) NC_ADAPT.observe(lane, used, false);
-        if (used >= cap - 400) NC_LANE_RANK.failed(lane, used >= 4000);
+        // A Qobuz transport timeout ends at ~8 s, below its 10 s cap: a slow miss rests
+        // the lane 3 minutes, so the next song does not wait for it again.
+        if (used >= cap - 400 || (lane === 'qobuz-hq' && used >= 4500)) NC_LANE_RANK.failed(lane, used >= 4000);
         continue;
       }
       NC_ADAPT.observe(lane, Date.now() - laneStart, true);
