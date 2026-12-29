@@ -3695,7 +3695,7 @@ var NC_BRIDGES = (function () {
       reqs.push({ url: url, headers: { 'User-Agent': UA, 'Accept': 'application/json' }, timeout: ms });
       kinds.push(kind);
     }
-    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 3500);
+    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 5000);
     if (flags.tido) add('tido', TIDO_HQ.base + '/search?' + query({ q: 'warmup', quality: 'HIRES', exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false' }), 2500);
     if (flags.netease) add('netease', NE_SEARCH + '?' + query({ s: 'warmup', type: 1, limit: 1, offset: 0 }), 2000);
     if (flags.neptune) add('neptune', NEPTUNE_CATALOG, 2000);
@@ -3846,7 +3846,7 @@ var NC_BRIDGES = (function () {
     };
     var DEFAULT_CAPS = {
       neptune: 3500,
-      'qobuz-hq': 10000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
+      'qobuz-hq': 12000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
       'netease-hq': 4000, 'netease-lossy': 3500, jiosaavn: 3000, youtube: 6000
     };
     var ENGINE_CAPS = {
@@ -4065,7 +4065,7 @@ var NC_BRIDGES = (function () {
       } catch (ignored) {}
     }
     // Expected lane time (ms) before a real measurement exists.
-    var SPEED = { neptune: 1500, 'netease-hq': 2500, 'qobuz-hq': 6500, 'tido-hq': 6500,
+    var SPEED = { neptune: 1500, 'netease-hq': 2500, 'qobuz-hq': 8000, 'tido-hq': 6500,
       jiosaavn: 1500, 'netease-lossy': 3000, 'qobuz-lossy': 4500, youtube: 5000, 'tido-lossy': 5000 };
     function order(lanes) {
       loadBad();
@@ -4119,7 +4119,7 @@ var NC_BRIDGES = (function () {
     // BUDGET_EXHAUSTED with no request at all, so JioSaavn AAC played where NetEase FLAC
     // exists. Qobuz needs its 6-9 s window; Tido needs its host + fallback time.
     var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'tido-lossy': 2400, 'qobuz-lossy': 3000,
-      'netease-hq': 4000, 'qobuz-hq': 8000, 'tido-hq': 4000 };
+      'netease-hq': 4000, 'qobuz-hq': 10000, 'tido-hq': 4000 };
     function load() {
       if (loaded) return;
       loaded = true;
