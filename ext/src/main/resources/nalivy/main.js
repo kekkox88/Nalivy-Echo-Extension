@@ -558,8 +558,9 @@ var NETEASE_FAST = (function () {
     return isFinite(ms)?Math.max(0,Math.min(7*86400000,ms)):null;
   }
   function holdNetEaseRoute(outcome){
-    var ms=Math.max(outcome.status===429?SHARED_EVIDENCE_MS:15000,Number(outcome.retryAfterMs)||0);
+    var ms=Math.max(outcome.status===429?SHARED_EVIDENCE_MS:(outcome.status>=500?180000:15000),Number(outcome.retryAfterMs)||0);
     saveEvidence('netease_route_hold_v1',routeHash(),{kind:'transport',status:outcome.status},ms);
+    if(outcome.status>=500){try{myspoti.storage.set('nc_gd_hold_v1',Date.now()+ms);}catch(ignored){}}
     try{myspoti.log('[NUVOLA-BREAKER] lane=netease-stream state=open cause=http-'+outcome.status+' cooldown_ms='+ms);}catch(ignored){}
   }
   function request(url, ms, outcome) {
@@ -753,6 +754,8 @@ var NETEASE_FAST = (function () {
       return request(url,cap,outcome);
     }
     if (!track || !track.title || !recordingMatcher || !queryAlias) return null;
+    // The URL route is held (provider outage): the catalog search cannot give a stream, skip it.
+    if (sharedEvidence('netease_route_hold_v1', routeHash(), Date.now())) return null;
     var rawArtist = artistOf(track);
     if (!rawArtist) return null;
     var targetMs = Number(track.durationMs || (track.duration && track.duration * 1000) || 0);
@@ -922,7 +925,9 @@ var NETEASE_FAST = (function () {
         if(urlOutcome.kind==='cancelled')return null;
         if(!d&&!urlOutcome.status)urlOutcome=firstOutcome;
       }
-      if(urlOutcome.status===429||urlOutcome.status===503){holdNetEaseRoute(urlOutcome);break;}
+      // 5xx from the URL provider (GD Studio 521/502/520...) is a route outage: hold it 5 min,
+      // like a 503, instead of asking it again on every song and every lossy pass.
+      if(urlOutcome.status===429||urlOutcome.status===503||urlOutcome.status>=500){holdNetEaseRoute(urlOutcome);break;}
       // One transport timeout means the GD Studio stream route is not answering: do not
       // spend the same time on other IDs or on the lossy lane for this same song.
       if(rootKey&&!d&&!urlOutcome.status&&urlOutcome.kind==='transport'&&urlOutcome.cap>=1000){
@@ -2713,6 +2718,11 @@ var NC_BRIDGES = (function () {
     } catch (ignored) {}
   }
   function cooled(key) { loadCool(); return !!cool[key] && cool[key] > Date.now(); }
+  // GD Studio is the NetEase URL provider too: a 5xx there holds both paths for 5 minutes.
+  function gdHeld() {
+    if (cooled('gd')) return true;
+    try { return Number(myspoti.storage.get('nc_gd_hold_v1') || 0) > Date.now(); } catch (ignored) { return false; }
+  }
   function coolDown(key, ms) { loadCool(); cool[key] = Date.now() + (ms || 60000); saveCool(); }
   function coolAfter(status, response, fallbackMs) {
     if (status === 429) {
@@ -2930,7 +2940,8 @@ var NC_BRIDGES = (function () {
 
   // ── Qobuz (uses /resolve first, as Qobuz-Bridge-Revera 1.0.0 does) ─────────────────
   function resolveQobuz(cfg, track, deadline) {
-    var key = 'qobuz:' + cfg.base;
+    // Cooldown is per host: HQ and lossy share the same qbz-api host, so a dead host rests both.
+    var key = 'qobuz:' + String(cfg.base).replace(/^(https?:\/\/[^/]+).*$/, '$1');
     var start = Date.now();
     if (cooled(key)) return null;
     var q = queryOf(track);
@@ -3014,7 +3025,13 @@ var NC_BRIDGES = (function () {
     if (!matches.length && search) {
       if (search.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(search.status)) { coolDown(key, 45000); return null; }
-      if (!search.data) { coolDown(key); return null; }
+      if (!search.data) {
+        // No answer at all (DNS / connection / timeout): the host is down, not slow.
+        // Rest it 5 minutes so the next songs do not wait on it again.
+        coolDown(key, search.status === 0 ? 300000 : 60000);
+        try { myspoti.log('[NC-QOBUZ] result=miss reason=transport ms=' + (Date.now() - start) + ' http=' + (search.status || 0)); } catch (ignored) {}
+        return null;
+      }
       addSearch(search.data);
     }
     if (matches.length) {
@@ -3035,6 +3052,7 @@ var NC_BRIDGES = (function () {
         if (!stream.data) continue;
         var media = mediaFrom(cfg.provider, stream.data, matches[m], track);
         if (media) {
+          coolDown(key, 0);
           try { myspoti.log('[NC-QOBUZ] result=found quality=' + cfg.tiers[i] + ' ms=' + (Date.now() - start)); } catch (ignored) {}
           return media;
         }
@@ -3043,7 +3061,10 @@ var NC_BRIDGES = (function () {
     if (matches.length === 0) {
       try { var _mm2 = myspoti.storage.get(_missKey) || {}; _mm2[_trackId] = Date.now() + 60000; myspoti.storage.set(_missKey, _mm2); } catch (ignored) {}
     }
-    try { myspoti.log('[NC-QOBUZ] result=miss matches=' + matches.length + ' ms=' + (Date.now() - start)); } catch (ignored) {}
+    var qTransport = !matches.length &&
+      ((resolved && !resolved.data && resolved.status === 0) || (search && !search.data && search.status === 0));
+    if (qTransport) coolDown(key, 300000);
+    try { myspoti.log('[NC-QOBUZ] result=miss matches=' + matches.length + ' ms=' + (Date.now() - start) + (qTransport ? ' transport=1' : '')); } catch (ignored) {}
     return null;
   }
 
@@ -3175,6 +3196,7 @@ var NC_BRIDGES = (function () {
     saveMeting();
   }
   function metingResolve(id, br, deadline, lossy, noCache) {
+    if (cooled('meting')) return null;
     if (!noCache) {
       var hit = metingCached(id, br);
       if (hit) return hit;
@@ -3205,7 +3227,16 @@ var NC_BRIDGES = (function () {
       if (loc) list.push({ url: loc, br: plan[j] });
       else if (answers[j] && answers[j].ok && /audio\//i.test(hdr(answers[j], 'content-type'))) list.push({ url: urls[j], br: plan[j] });
     }
-    if (!list.length) return null;
+    if (!list.length) {
+      // All Meting answers without network (timeout / 0 / 5xx): rest Meting for two minutes.
+      var badNet = 0;
+      for (var bn = 0; bn < answers.length; bn++) {
+        var an = answers[bn];
+        if (!an || an.error || Number(an.status) === 0 || Number(an.status) >= 500) badNet++;
+      }
+      if (answers.length && badNet === answers.length) coolDown('meting', 120000);
+      return null;
+    }
     list.sort(function (a, b) {
       if (lossy) {
         var rank = function (v) { return v === 320 ? 0 : v === 128 ? 1 : 2; };
@@ -3263,13 +3294,14 @@ var NC_BRIDGES = (function () {
     return out || null;
   }
   function fallbackGd(track, deadline, gdData) {
-    if (cooled('gd')) return null;
+    if (gdHeld()) return null;
     if (deadline - Date.now() < 6000) return null;
     var items = gdData;
     if (items === undefined) {
       var q = queryOf(track);
       if (!q) return null;
       var s = httpJson(GD_BASE + '?' + query({ types: 'search', source: 'netease', name: q, count: 10, pages: 1 }), deadline, null, 6000);
+      if (s.status >= 500 || s.status === 0) { coolDown('gd', 300000); return null; }
       items = s.data;
     }
     if (Object.prototype.toString.call(items) !== '[object Array]' || !items.length) return null;
@@ -3284,6 +3316,7 @@ var NC_BRIDGES = (function () {
     if (!best) return null;
     if (deadline - Date.now() < 2500) return null;
     var u = httpJson(GD_BASE + '?' + query({ types: 'url', source: 'netease', id: best.url_id || best.id, br: 999 }), deadline, null, 6000);
+    if (u.status >= 500 || u.status === 0) { coolDown('gd', 300000); return null; }
     var d = u.data;
     if (!d || !d.url) return null;
     var probe = probeFile(d.url, track, deadline);
@@ -3398,7 +3431,7 @@ var NC_BRIDGES = (function () {
       add('mono', mb, mb + '/search/tracks?' + query({ q: q, limit: 12 }), null, 2000);
       break;
     }
-    if (!lossy && !cooled('gd')) {
+    if (!lossy && !gdHeld()) {
       add('gd', '', GD_BASE + '?' + query({ types: 'search', source: 'netease', name: q, count: 10, pages: 1 }), null, 3000);
     }
     if (reqs.length < 2) return null;
@@ -3419,6 +3452,8 @@ var NC_BRIDGES = (function () {
       var m = meta[j], ans = answers[j];
       if (m.kind === 'ne') out.ne = jsonOf(ans);
       else if (m.kind === 'gd') {
+        var gst = Number(ans && ans.status) || 0;
+        if (gst >= 500 || gst === 0) coolDown('gd', 300000);
         var g = jsonOf(ans);
         out.gd = Object.prototype.toString.call(g) === '[object Array]' ? g : null;
       } else if (m.kind === 'mono') {
@@ -3445,6 +3480,12 @@ var NC_BRIDGES = (function () {
     var lossy = cfg.lossy === true;
     var rec = cachedRec(track, lossy);
     if (rec) return rec;
+    // Rest for the whole Tido lane after a failed pass with the Tido host itself in outage:
+    // with every fallback dead the lane only costs 1-3 s on each song.
+    if (cooled('tido-rest')) {
+      try { myspoti.log('[NC-TIDO] result=miss ms=0 reason=rest'); } catch (ignored) {}
+      return null;
+    }
     var _tmissKey = 'tido_miss_v1';
     var _ttrackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0)).toLowerCase();
     if (!(track && track._nalivyRefresh === true)) {
@@ -3484,7 +3525,7 @@ var NC_BRIDGES = (function () {
     }
     // 2) Fallbacks from Tido-Bridge-Revera 1.3.1: NetEase direct + Meting first (fast, ~1.6-2.7 s),
     //    then Monochrome, then GD Studio. Meting is the fastest HQ source, so try it before Monochrome.
-    if (deadline - Date.now() < 1200) return null;
+    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 300000); return null; }
     // Run the NetEase, Monochrome and GD searches together when the host supports http.all.
     // First Available skips that speculative batch and asks each fallback only if needed.
     var prefetched = firstAvailable() ? null : fallbackPrefetch(track, lossy, deadline);
@@ -3493,7 +3534,7 @@ var NC_BRIDGES = (function () {
       try { myspoti.log('[NC-TIDO] result=found via=netease-meting ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
       return ne;
     }
-    if (deadline - Date.now() < 1200) { try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
+    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 300000); try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
     var mono = monoResolve(track, deadline, prefetched ? prefetched.mono : null);
     if (mono) {
       try { myspoti.log('[NC-TIDO] result=found via=monochrome ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
@@ -3504,7 +3545,8 @@ var NC_BRIDGES = (function () {
       if (gd) { try { myspoti.log('[NC-TIDO] result=found via=gdstudio ms=' + (Date.now() - tidoStart)); } catch (ignored) {} return gd; }
     }
     try { var _tmm2 = myspoti.storage.get(_tmissKey) || {}; _tmm2[_ttrackId] = Date.now() + 60000; myspoti.storage.set(_tmissKey, _tmm2); } catch (ignored) {}
-    try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
+    if (cooled(key)) coolDown('tido-rest', 300000);
+    try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + (cooled(key) ? ' host-outage' : '')); } catch (ignored) {}
     return null;
   }
   /* ── Neptune (Nalivy Neptune): FLAC + MP3 catalog of TheNewGessiko / Nayelina.
@@ -3514,6 +3556,38 @@ var NC_BRIDGES = (function () {
   var NEPTUNE_CATALOG = NEPTUNE_ROOT + 'flac/catalog.json';
   var NEPTUNE_ARTIST_KEYS = { 'thenewgessiko': 1, 'nayelina': 1, 'the profh3t': 1 };
   var NEPTUNE_CACHE = { at: 0, list: null };
+  var NEPTUNE_STORE = 'nc_neptune_catalog_v1', NEPTUNE_MEM_MS = 600000, NEPTUNE_DISK_MS = 43200000;
+  function neptuneSlim(list) {
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      if (!it || !it.title) continue;
+      var url = it.url || (it.streams && it.streams.flac);
+      if (!url) continue;
+      out.push([String(it.isrc || ''), String(it.title || ''), String(it.artist || it.albumArtist || ''), String(url),
+        Number(it.duration || 0) || 0, Number(it.bitDepth || 0) || 0, Number(it.sampleRate || 0) || 0]);
+    }
+    return out;
+  }
+  function neptuneWider(rows) {
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!r || r.length < 4) continue;
+      out.push({ isrc: r[0], title: r[1], artist: r[2], url: r[3], duration: r[4], bitDepth: r[5], sampleRate: r[6] });
+    }
+    return out;
+  }
+  function neptuneStored() {
+    try {
+      var v = myspoti.storage.get(NEPTUNE_STORE), now = Date.now();
+      if (v && v.rows && now - Number(v.at || 0) >= 0 && now - Number(v.at || 0) <= NEPTUNE_DISK_MS) {
+        var list = neptuneWider(v.rows);
+        if (list.length) return { at: Number(v.at), list: list };
+      }
+    } catch (ignored) {}
+    return null;
+  }
   function neptuneKey(s) {
     return fixText(String(s == null ? '' : s)).toLowerCase().normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '').replace(/['\u2019]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -3522,15 +3596,26 @@ var NC_BRIDGES = (function () {
     var raw = [artistText(track && track.artists), track && track.artist].filter(Boolean).join(',');
     return String(raw).split(/[,&/]|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b/i).map(neptuneKey).filter(Boolean);
   }
+  // Catalog: memory (10 min), then a small compact copy in storage (12 h), then the public JSON.
+  // A short network failure still uses the stored copy: the Neptune tracks keep playing.
   function neptuneCatalog(deadline) {
-    if (NEPTUNE_CACHE.list && Date.now() - NEPTUNE_CACHE.at < 600000) return NEPTUNE_CACHE.list;
+    var now = Date.now();
+    if (NEPTUNE_CACHE.list && now - NEPTUNE_CACHE.at < NEPTUNE_MEM_MS) return NEPTUNE_CACHE.list;
+    var stored = neptuneStored();
+    if (stored && now - stored.at < NEPTUNE_MEM_MS) { NEPTUNE_CACHE.list = stored.list; NEPTUNE_CACHE.at = stored.at; return stored.list; }
     var left = deadline - Date.now() - 600;
-    if (left < 1000) return null;
-    var res = httpJson(NEPTUNE_CATALOG, deadline, { 'Cache-Control': 'no-cache' }, Math.min(3500, left));
-    if (!res || !res.data || Object.prototype.toString.call(res.data) !== '[object Array]') return null;
-    NEPTUNE_CACHE.list = res.data;
-    NEPTUNE_CACHE.at = Date.now();
-    return res.data;
+    if (left >= 1000) {
+      var res = httpJson(NEPTUNE_CATALOG, deadline, null, Math.min(3500, left));
+      if (res && Object.prototype.toString.call(res.data) === '[object Array]') {
+        NEPTUNE_CACHE.list = res.data;
+        NEPTUNE_CACHE.at = Date.now();
+        try { myspoti.storage.set(NEPTUNE_STORE, { at: NEPTUNE_CACHE.at, rows: neptuneSlim(res.data) }); } catch (ignored) {}
+        return res.data;
+      }
+      try { myspoti.log('[NC-NEPTUNE] catalog miss http=' + (res ? res.status : 0) + ' left_ms=' + left); } catch (ignored) {}
+    }
+    if (stored) { NEPTUNE_CACHE.list = stored.list; NEPTUNE_CACHE.at = stored.at; return stored.list; }
+    return null;
   }
   function neptuneUrl(u) {
     var s = String(u || '');
