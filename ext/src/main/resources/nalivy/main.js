@@ -3686,17 +3686,17 @@ var NC_BRIDGES = (function () {
     flags = flags || {};
     if (WARM_DONE) return null;
     WARM_DONE = true;
-    if (!(hasFeature('http.all') && typeof myspoti.http.all === 'function')) return { log: 'skip no-http.all', slow: [] };
+    if (!(hasFeature('http.all') && typeof myspoti.http.all === 'function')) return { log: 'skip no-http.all', slow: [], coldStart: true };
     var t0 = Date.now(), reqs = [], kinds = [];
     function add(kind, url, ms) {
       reqs.push({ url: url, headers: { 'User-Agent': UA, 'Accept': 'application/json' }, timeout: ms });
       kinds.push(kind);
     }
-    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 2000);
-    if (flags.tido) add('tido', TIDO_HQ.base + '/search?' + query({ q: 'warmup', quality: 'HIRES', exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false' }), 1400);
-    if (flags.netease) add('netease', NE_SEARCH + '?' + query({ s: 'warmup', type: 1, limit: 1, offset: 0 }), 1400);
-    if (flags.neptune) add('neptune', NEPTUNE_CATALOG, 1400);
-    if (!reqs.length) return { log: 'skip no-sources', slow: [] };
+    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 3500);
+    if (flags.tido) add('tido', TIDO_HQ.base + '/search?' + query({ q: 'warmup', quality: 'HIRES', exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false' }), 2500);
+    if (flags.netease) add('netease', NE_SEARCH + '?' + query({ s: 'warmup', type: 1, limit: 1, offset: 0 }), 2000);
+    if (flags.neptune) add('neptune', NEPTUNE_CATALOG, 2000);
+    if (!reqs.length) return { log: 'skip no-sources', slow: [], coldStart: true };
     var answers = [];
     try {
       if (reqs.length === 1) {
@@ -3707,27 +3707,40 @@ var NC_BRIDGES = (function () {
       }
     } catch (e) { answers = []; }
     var now = Date.now(), rows = [], slow = [], qKey = 'qobuz:' + String(QOBUZ_HQ.base).replace(/^(https?:\/\/[^/]+).*$/, '$1'), tKey = 'tido:' + TIDO_HQ.base;
+    var statusByKind = {};
     for (var i = 0; i < kinds.length; i++) {
       var kind = kinds[i], r = answers[i], st = Number(r && (r.status || r.statusCode)) || 0;
       var ok = !!(r && !r.error && r.ok !== false && st >= 200 && st < 400);
+      statusByKind[kind] = { ok: ok, st: st, r: r };
       rows.push(kind + '=' + (ok ? String(st) : (st ? 'http' + st : 'timeout')));
-      if (kind === 'qobuz') {
-        if (st === 429) coolDown(qKey, coolAfter(429, r, 60000));
-        else if (st === 401 || st === 403 || st >= 500) coolDown(qKey, 45000);
-        else if (!ok) { slow.push('qobuz-hq'); slow.push('qobuz-lossy'); }
-      } else if (kind === 'tido') {
-        if (!ok) { coolDown(tKey, st === 429 ? coolAfter(429, r, 300000) : 300000); slow.push('tido-hq'); }
-      } else if (kind === 'neptune' && ok) {
-        try {
-          var body = typeof r.json === 'function' ? r.json() : (typeof r.body === 'string' ? JSON.parse(r.body) : r.body);
-          if (Object.prototype.toString.call(body) === '[object Array]') {
-            NEPTUNE_CACHE.list = body; NEPTUNE_CACHE.at = now;
-            try { myspoti.storage.set(NEPTUNE_STORE, { at: now, rows: neptuneSlim(body) }); } catch (ignored) {}
-          }
-        } catch (ignored) {}
-      }
     }
-    return { log: 'took=' + (Date.now() - t0) + 'ms ' + rows.join(' '), slow: slow };
+    // Cold start: if no probe answered, the device/network is not ready yet. Do not
+    // mark lanes as bad or cool hosts down on a cold start: the next song would lose
+    // the FLAC lanes (Qobuz/Tido) for nothing.
+    var anyOk = Object.keys(statusByKind).some(function (k) { return statusByKind[k].ok; });
+    Object.keys(statusByKind).forEach(function (kind) {
+      var info = statusByKind[kind], st = info.st, r = info.r, ok = info.ok;
+      // A host that returned no HTTP status (pure timeout) during a cold start
+      // (no probe answered) is not trusted: do not cool it down or mark it bad.
+      var hostAnswered = (st > 0) || anyOk;
+      if (!hostAnswered) return;
+      if (kind === 'qobuz') {
+          if (st === 429) coolDown(qKey, coolAfter(429, r, 60000));
+          else if (st === 401 || st === 403 || st >= 500) coolDown(qKey, 45000);
+          else if (!ok) { slow.push('qobuz-hq'); slow.push('qobuz-lossy'); }
+        } else if (kind === 'tido') {
+          if (!ok) { coolDown(tKey, st === 429 ? coolAfter(429, r, 300000) : 300000); slow.push('tido-hq'); }
+        } else if (kind === 'neptune' && ok) {
+          try {
+            var body = typeof r.json === 'function' ? r.json() : (typeof r.body === 'string' ? JSON.parse(r.body) : r.body);
+            if (Object.prototype.toString.call(body) === '[object Array]') {
+              NEPTUNE_CACHE.list = body; NEPTUNE_CACHE.at = now;
+              try { myspoti.storage.set(NEPTUNE_STORE, { at: now, rows: neptuneSlim(body) }); } catch (ignored) {}
+            }
+          } catch (ignored) {}
+        }
+      });
+    return { log: 'took=' + (Date.now() - t0) + 'ms ' + rows.join(' ') + (anyOk ? '' : ' cold-start'), slow: slow, coldStart: !anyOk };
   }
   return {
     neptune: function (track, deadline) { return resolveNeptune(track, deadline); },
@@ -4522,6 +4535,39 @@ var NC_BRIDGES = (function () {
       NC_DIAG.lane(lane, true, Date.now() - laneStart, (media && media.provider) || '');
       NC_CACHE.put(track, engine.key, answer);
       if (recentKey) NC_RECENT.put(recentKey, answer, Date.now());
+      // Quality first: a lossy win tries the HQ lanes once more with the remaining budget
+      // and upgrades to FLAC if one answers. Mirrors Nalivy Combine "Quality first".
+      if (!hqLane && settingOn('qualityFirst', true) && deadline - Date.now() >= 4000) {
+        var upgraded = null, upgradedLane = '';
+        var probeEnd = Math.min(deadline, Date.now() + 7000);
+        var hqCandidates = ['neptune', 'netease-hq', 'qobuz-hq', 'tido-hq'];
+        for (var qi = 0; qi < hqCandidates.length; qi++) {
+          var qlane = hqCandidates[qi];
+          if (!laneEnabled(qlane)) continue;
+          if (probeEnd - Date.now() < 2000) break;
+          var qcap = NC_ADAPT.cap(qlane, NC_ENGINES.laneCap(qlane, engine));
+          var qtill = Math.min(probeEnd, Math.min(deadline, Date.now() + qcap));
+          if (qtill - Date.now() < 1500) continue;
+          var qstart = Date.now();
+          var qmedia = runLane(qlane, track, qtill, false, engine);
+          if (qmedia && !laneCodecOk(qlane, qmedia)) qmedia = null;
+          var qans = toAudioAnswer(qmedia, qlane);
+          laneTimes.push(qlane + ':' + (Date.now() - qstart) + ':qf');
+          if (!qans) continue;
+          if (qans.codec !== 'flac') continue;
+          NC_ADAPT.observe(qlane, Date.now() - qstart, true);
+          NC_LANE_RANK.found(qlane, Date.now() - qstart);
+          upgraded = qans; upgradedLane = qlane; break;
+        }
+        if (upgraded) {
+          NC_CACHE.put(track, engine.key, upgraded);
+          if (recentKey) NC_RECENT.put(recentKey, upgraded, Date.now());
+          NC_LOG_ALWAYS('[NC-LANES] ' + engine.key + ' result=ok ahead=' + ahead + ' winner=' + upgradedLane + ' upgrade=quality-first order=' + order.join(',') + ' times=' + laneTimes.join(','));
+          NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + upgradedLane + ' ahead=' + ahead + ' codec=flac ms=' + (Date.now() - start) + ' upgrade=quality-first');
+          NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=ok ' + NC_DIAG.report());
+          return upgraded;
+        }
+      }
       NC_LOG_ALWAYS('[NC-LANES] ' + engine.key + ' result=ok ahead=' + ahead + ' winner=' + lane + ' order=' + order.join(',') + ' times=' + laneTimes.join(','));
       NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + lane + ' ahead=' + ahead + ' codec=' + (answer.codec || '?') + ' ms=' + (Date.now() - start));
       NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=ok ' + NC_DIAG.report());
@@ -4622,7 +4668,7 @@ var NC_BRIDGES = (function () {
       });
       if (w) {
         NC_LOG_ALWAYS('[NC-WARM] ' + w.log);
-        if (w.slow && w.slow.length) {
+        if (!w.coldStart && w.slow && w.slow.length) {
           for (var wi = 0; wi < w.slow.length; wi++) NC_LANE_RANK.failed(w.slow[wi], false, 60000);
         }
       }
