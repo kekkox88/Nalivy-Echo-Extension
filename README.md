@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.31, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.32, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Qobuz (HQ FLAC / lossy MP3)
@@ -91,6 +91,7 @@ is the SharedPreferences of this extension.
 - The log always gets one `[NC-LANES]` line per call (no debug setting needed): engine, result, winner, the effective lane order and the real time of each lane (`lane:ms`, `lane:skip` for a lane skipped for lack of time). Use this line to tune the expected lane times (`SPEED`) and the lane caps (`LANE_FLOOR`) with real data.
 - A lane that uses its full time and misses goes behind every fresh lane (lossy rescue included) and rests 3 minutes when it was slow (4 s or more), so a dead or timing-out Qobuz (8-10 s) does not hold the lossy answer back on every song. A Qobuz HQ miss after 4.5 s or more rests the lane 3 minutes even below its 10 s cap. A fast miss (Neptune 1 ms, NetEase catalogue miss) does not rest the lane. The NetEase HQ lane has 2500 ms for the stream URL and 2500 ms for the catalogue search (lane cap 4 s).
 - In an HQ engine a lossy answer stays in the song cache only 2 minutes instead of 30, so a song that should play FLAC (Nalivy Neptune, NetEase, Qobuz) replays FLAC.
+- Start-up warm-up: the `status` hook (run in the background when the extension starts) sends one parallel probe batch to Qobuz, Tido, NetEase and the Neptune catalogue (`[NC-WARM]` in the log). A host in outage rests before the first song, and a slow Qobuz probe moves the Qobuz lanes behind the lossy ones for 60 s, so the first track does not wait 8 s for Qobuz plus 3.8 s for Tido. The Tido fallback rest is 60 s instead of 5 minutes, so Meting/Monochrome FLAC can still answer while the Tido host is down.
 
 ## Build
 

@@ -3486,6 +3486,9 @@ var NC_BRIDGES = (function () {
     if (rec) return rec;
     // Rest for the whole Tido lane after a failed pass with the Tido host itself in outage:
     // with every fallback dead the lane only costs 1-3 s on each song.
+    // Host outage: only the Tido manifest request is skipped (coolDown(key)). The fallbacks
+    // (NetEase/Meting, Monochrome, GD Studio) still answer FLAC when Tido is 403, as
+    // Tido-Bridge-Revera does. Rest them 60 s (not 5 min) only when a whole pass failed.
     if (cooled('tido-rest')) {
       try { myspoti.log('[NC-TIDO] result=miss ms=0 reason=rest'); } catch (ignored) {}
       return null;
@@ -3529,7 +3532,7 @@ var NC_BRIDGES = (function () {
     }
     // 2) Fallbacks from Tido-Bridge-Revera 1.3.1: NetEase direct + Meting first (fast, ~1.6-2.7 s),
     //    then Monochrome, then GD Studio. Meting is the fastest HQ source, so try it before Monochrome.
-    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 300000); return null; }
+    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 60000); return null; }
     // Run the NetEase, Monochrome and GD searches together when the host supports http.all.
     // First Available skips that speculative batch and asks each fallback only if needed.
     var prefetched = firstAvailable() ? null : fallbackPrefetch(track, lossy, deadline);
@@ -3538,7 +3541,7 @@ var NC_BRIDGES = (function () {
       try { myspoti.log('[NC-TIDO] result=found via=netease-meting ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
       return ne;
     }
-    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 300000); try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
+    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 60000); try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
     var mono = monoResolve(track, deadline, prefetched ? prefetched.mono : null);
     if (mono) {
       try { myspoti.log('[NC-TIDO] result=found via=monochrome ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
@@ -3549,7 +3552,7 @@ var NC_BRIDGES = (function () {
       if (gd) { try { myspoti.log('[NC-TIDO] result=found via=gdstudio ms=' + (Date.now() - tidoStart)); } catch (ignored) {} return gd; }
     }
     try { var _tmm2 = myspoti.storage.get(_tmissKey) || {}; _tmm2[_ttrackId] = Date.now() + 60000; myspoti.storage.set(_tmissKey, _tmm2); } catch (ignored) {}
-    if (cooled(key)) coolDown('tido-rest', 300000);
+    if (cooled(key)) coolDown('tido-rest', 60000);
     try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + (cooled(key) ? ' host-outage' : '')); } catch (ignored) {}
     return null;
   }
@@ -3672,12 +3675,67 @@ var NC_BRIDGES = (function () {
     try { myspoti.log('[NC-NEPTUNE] result=found ms=' + (Date.now() - t0) + ' isrc=' + (media.isrcMatched ? '1' : '0')); } catch (ignored) {}
     return media;
   }
+  /* ── Warm-up at start-up: one parallel probe batch in the status hook ──────────────
+     The host calls status in the background when the extension starts (5 s budget).
+     One batch there warms the connections and sets the same cooldowns the lanes use,
+     so the first song does not pay an 8 s Qobuz timeout or a 3.8 s Tido outage.
+     A slow Qobuz (the API often needs 4-8 s) is not rested as a host: the caller only
+     moves its lanes behind the lossy ones for 60 s. */
+  var WARM_DONE = false;
+  function warm(flags) {
+    flags = flags || {};
+    if (WARM_DONE) return null;
+    WARM_DONE = true;
+    if (!(hasFeature('http.all') && typeof myspoti.http.all === 'function')) return { log: 'skip no-http.all', slow: [] };
+    var t0 = Date.now(), reqs = [], kinds = [];
+    function add(kind, url, ms) {
+      reqs.push({ url: url, headers: { 'User-Agent': UA, 'Accept': 'application/json' }, timeout: ms });
+      kinds.push(kind);
+    }
+    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 2000);
+    if (flags.tido) add('tido', TIDO_HQ.base + '/search?' + query({ q: 'warmup', quality: 'HIRES', exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false' }), 1400);
+    if (flags.netease) add('netease', NE_SEARCH + '?' + query({ s: 'warmup', type: 1, limit: 1, offset: 0 }), 1400);
+    if (flags.neptune) add('neptune', NEPTUNE_CATALOG, 1400);
+    if (!reqs.length) return { log: 'skip no-sources', slow: [] };
+    var answers = [];
+    try {
+      if (reqs.length === 1) {
+        var one = myspoti.http.get(reqs[0].url, { headers: reqs[0].headers, timeout: reqs[0].timeout });
+        answers = [one];
+      } else {
+        answers = myspoti.http.all(reqs) || [];
+      }
+    } catch (e) { answers = []; }
+    var now = Date.now(), rows = [], slow = [], qKey = 'qobuz:' + String(QOBUZ_HQ.base).replace(/^(https?:\/\/[^/]+).*$/, '$1'), tKey = 'tido:' + TIDO_HQ.base;
+    for (var i = 0; i < kinds.length; i++) {
+      var kind = kinds[i], r = answers[i], st = Number(r && (r.status || r.statusCode)) || 0;
+      var ok = !!(r && !r.error && r.ok !== false && st >= 200 && st < 400);
+      rows.push(kind + '=' + (ok ? String(st) : (st ? 'http' + st : 'timeout')));
+      if (kind === 'qobuz') {
+        if (st === 429) coolDown(qKey, coolAfter(429, r, 60000));
+        else if (st === 401 || st === 403 || st >= 500) coolDown(qKey, 45000);
+        else if (!ok) { slow.push('qobuz-hq'); slow.push('qobuz-lossy'); }
+      } else if (kind === 'tido') {
+        if (!ok) { coolDown(tKey, st === 429 ? coolAfter(429, r, 300000) : 300000); slow.push('tido-hq'); }
+      } else if (kind === 'neptune' && ok) {
+        try {
+          var body = typeof r.json === 'function' ? r.json() : (typeof r.body === 'string' ? JSON.parse(r.body) : r.body);
+          if (Object.prototype.toString.call(body) === '[object Array]') {
+            NEPTUNE_CACHE.list = body; NEPTUNE_CACHE.at = now;
+            try { myspoti.storage.set(NEPTUNE_STORE, { at: now, rows: neptuneSlim(body) }); } catch (ignored) {}
+          }
+        } catch (ignored) {}
+      }
+    }
+    return { log: 'took=' + (Date.now() - t0) + 'ms ' + rows.join(' '), slow: slow };
+  }
   return {
     neptune: function (track, deadline) { return resolveNeptune(track, deadline); },
     qobuzHq: function (track, deadline) { return resolveQobuz(QOBUZ_HQ, track, deadline); },
     qobuzLossy: function (track, deadline) { return resolveQobuz(QOBUZ_LOSSY, track, deadline); },
     tidoHq: function (track, deadline) { return resolveTido(TIDO_HQ, track, deadline); },
-    tidoLossy: function (track, deadline) { return resolveTido(TIDO_LOSSY, track, deadline); }
+    tidoLossy: function (track, deadline) { return resolveTido(TIDO_LOSSY, track, deadline); },
+    warm: warm
   };
 })();
 
@@ -4022,9 +4080,10 @@ var NC_BRIDGES = (function () {
       good = [{ lane: lane, ms: n }].concat(good.filter(function (g) { return g.lane !== lane; })).slice(0, MAX_GOOD);
       delete bad[lane];
     }
-    function failed(lane, slow) {
+    function failed(lane, slow, ttlMs) {
       good = good.filter(function (g) { return g.lane !== lane; });
-      bad[lane] = Date.now() + (slow ? SLOW_BAD_MS : BAD_MS);
+      var ttl = Number(ttlMs) > 0 ? Number(ttlMs) : (slow ? SLOW_BAD_MS : BAD_MS);
+      bad[lane] = Date.now() + ttl;
       saveBad();
     }
     function reset() { good = []; bad = {}; saveBad(); }
@@ -4554,6 +4613,20 @@ var NC_BRIDGES = (function () {
   });
 
   myspoti.provide('status', function () {
+    // Start-up warm-up: the host runs status in the background when the extension
+    // starts. One probe batch marks dead/slow lanes before the first song.
+    try {
+      var w = NC_BRIDGES.warm({
+        qobuz: settingOn('enable_qobuz', true), tido: settingOn('enable_tido', true),
+        netease: settingOn('enable_netease', true), neptune: settingOn('enable_neptune', true)
+      });
+      if (w) {
+        NC_LOG_ALWAYS('[NC-WARM] ' + w.log);
+        if (w.slow && w.slow.length) {
+          for (var wi = 0; wi < w.slow.length; wi++) NC_LANE_RANK.failed(w.slow[wi], false, 60000);
+        }
+      }
+    } catch (ignored) {}
     return { live: true, detail: 'Neptune, Qobuz, Tido, NetEase, JioSaavn, YTM, YTV' };
   });
 
