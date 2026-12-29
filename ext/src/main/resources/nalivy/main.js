@@ -718,7 +718,10 @@ var NETEASE_FAST = (function () {
   // Anonymous standard NetEase path, only with explicit rights evidence.
   // Do not use unblock, alternate IP, shared account credentials, or preview.
   function neteaseDirectAllowed(track){
-    return !!(track&&track._nalivyPlaybackFirst===true&&track.ahead!==true&&track._nalivyLowCost!==true&&
+    // Foreground playback is the default: do not require the host flag, only exclude
+    // ahead (speculative) and low-cost (Colibri) calls, so the direct FLAC path can
+    // run when the standard URL is codec-rejected (mp3 extension) or expired.
+    return !!(track&&track.ahead!==true&&track._nalivyLowCost!==true&&
       myspoti.http&&typeof myspoti.http.get==='function'&&!sharedEvidence('netease_direct_hold_v1',routeHash(),Date.now()));
   }
   function neteaseDirectFlac(track,match,deadline,boundedRequest){
