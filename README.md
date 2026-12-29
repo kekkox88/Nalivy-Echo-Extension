@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.28, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.29, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Qobuz (HQ FLAC / lossy MP3)
@@ -88,7 +88,8 @@ The script still accepts the `smartQueue` setting for future use.
 Lane cooldown, lane ranking and the song cache stay active: the script storage
 is the SharedPreferences of this extension.
 
-- Debug log also writes one `[NC-LANES]` line per call: engine, result, winner, the effective lane order and the real time of each lane (`lane:ms`, `lane:skip` for a lane skipped for lack of time). Use this line to tune the expected lane times (`SPEED`) and the lane caps (`LANE_FLOOR`) with real data.
+- The log always gets one `[NC-LANES]` line per call (no debug setting needed): engine, result, winner, the effective lane order and the real time of each lane (`lane:ms`, `lane:skip` for a lane skipped for lack of time). Use this line to tune the expected lane times (`SPEED`) and the lane caps (`LANE_FLOOR`) with real data.
+- A lane that uses its full time and misses goes behind every fresh lane (lossy rescue included) and rests 3 minutes when it was slow (4 s or more), so a dead or timing-out Qobuz (8-10 s) does not hold the lossy answer back on every song.
 
 ## Build
 
