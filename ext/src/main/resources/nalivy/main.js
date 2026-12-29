@@ -3302,7 +3302,7 @@ var NC_BRIDGES = (function () {
   }
   function fallbackGd(track, deadline, gdData) {
     if (gdHeld()) return null;
-    if (deadline - Date.now() < 6000) return null;
+    if (deadline - Date.now() < 2500) return null;
     var items = gdData;
     if (items === undefined) {
       var q = queryOf(track);
@@ -3321,7 +3321,7 @@ var NC_BRIDGES = (function () {
       if (ev && ev.score >= 55 && ev.score > bestScore) { bestScore = ev.score; best = it; }
     }
     if (!best) return null;
-    if (deadline - Date.now() < 2500) return null;
+    if (deadline - Date.now() < 1500) return null;
     var u = httpJson(GD_BASE + '?' + query({ types: 'url', source: 'netease', id: best.url_id || best.id, br: 999 }), deadline, null, 6000);
     if (u.status >= 500 || u.status === 0) { coolDown('gd', 300000); return null; }
     var d = u.data;
@@ -3341,7 +3341,7 @@ var NC_BRIDGES = (function () {
   function monoSearch(q, deadline) {
     for (var i = 0; i < MONO_BASES.length; i++) {
       var base = MONO_BASES[i];
-      if (cooled('mono:' + base) || deadline - Date.now() < 2200) continue;
+      if (cooled('mono:' + base) || deadline - Date.now() < 1200) continue;
       var r = httpJson(base + '/search/tracks?' + query({ q: q, limit: 12 }), deadline, null, 2000);
       if (r.status === 401 || r.status === 403 || r.status === 429 || r.status >= 500 || r.status === 0) {
         coolDown('mono:' + base, 300000); continue;
@@ -3353,7 +3353,7 @@ var NC_BRIDGES = (function () {
   }
   function monoResolve(track, deadline, prefetched) {
     if (cooled('mono')) return null;
-    if (deadline - Date.now() < 1700) return null;
+    if (deadline - Date.now() < 900) return null;
     var res = null;
     if (prefetched) {
       if (prefetched.tracks && prefetched.tracks.length) res = prefetched;
@@ -3535,7 +3535,7 @@ var NC_BRIDGES = (function () {
     }
     // 2) Fallbacks from Tido-Bridge-Revera 1.3.1: NetEase direct + Meting first (fast, ~1.6-2.7 s),
     //    then Monochrome, then GD Studio. Meting is the fastest HQ source, so try it before Monochrome.
-    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 60000); return null; }
+    if (deadline - Date.now() < 600) { if (cooled(key)) coolDown('tido-rest', 60000); return null; }
     // Run the NetEase, Monochrome and GD searches together when the host supports http.all.
     // First Available skips that speculative batch and asks each fallback only if needed.
     var prefetched = firstAvailable() ? null : fallbackPrefetch(track, lossy, deadline);
@@ -3544,7 +3544,7 @@ var NC_BRIDGES = (function () {
       try { myspoti.log('[NC-TIDO] result=found via=netease-meting ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
       return ne;
     }
-    if (deadline - Date.now() < 1200) { if (cooled(key)) coolDown('tido-rest', 60000); try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
+    if (deadline - Date.now() < 600) { if (cooled(key)) coolDown('tido-rest', 60000); try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
     var mono = monoResolve(track, deadline, prefetched ? prefetched.mono : null);
     if (mono) {
       try { myspoti.log('[NC-TIDO] result=found via=monochrome ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
