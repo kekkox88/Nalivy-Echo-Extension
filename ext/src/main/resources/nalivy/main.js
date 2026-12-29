@@ -15,7 +15,7 @@
 var NC_DEV_WRITE = function (message) {
   try {
     var on = myspoti.settings.get('debugLogs');
-    if (on === true || String(on) === 'true') myspoti.log('[Nalivy Core] ' + String(message).slice(0, 240));
+    if (on === true || String(on) === 'true') myspoti.log('[Nalivy Core] ' + String(message).slice(0, 420));
   } catch (ignored) {}
 };
 function txt(x) { return String(x == null ? '' : x); }
@@ -4386,6 +4386,7 @@ var NC_BRIDGES = (function () {
     var skippedLossy = [];
     var windowEnd = engine.hqWindow > 0 ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
     var lanesTried = 0;
+    var laneTimes = [];
     for (var i = 0; i < order.length; i++) {
       if (deadline - Date.now() < 800) break;
       var lane = order[i];
@@ -4419,12 +4420,12 @@ var NC_BRIDGES = (function () {
         var share = Math.max(1400, left - laterMin);
         // A slice far below what this lane needs cannot finish: keep the time for the
         // lanes behind it.
-        if (share < (lossyMin[lane] || 1800) - 600) { skippedLossy.push(lane); continue; }
+        if (share < (lossyMin[lane] || 1800) - 600) { skippedLossy.push(lane); laneTimes.push(lane + ':skip'); continue; }
         till = Math.min(till, Date.now() + Math.min(cap, share));
       }
       var slice = till - Date.now();
       // No time left in the window: skip the lane without marking it as failed.
-      if (slice < 800) { if (!hqLane) skippedLossy.push(lane); continue; }
+      if (slice < 800) { if (!hqLane) skippedLossy.push(lane); laneTimes.push(lane + ':skip'); continue; }
       var laneStart = Date.now();
       var media = runLane(lane, track, till, false, engine);
       if (media && !laneCodecOk(lane, media)) {
@@ -4432,6 +4433,7 @@ var NC_BRIDGES = (function () {
         media = null;
       }
       var answer = toAudioAnswer(media, lane);
+      laneTimes.push(lane + ':' + (Date.now() - laneStart));
       if (!answer) {
         NC_DIAG.lane(lane, false, Date.now() - laneStart, '');
         // Only a lane that used its full cap is marked down; a slice cut by the HQ window
@@ -4445,6 +4447,7 @@ var NC_BRIDGES = (function () {
       NC_DIAG.lane(lane, true, Date.now() - laneStart, (media && media.provider) || '');
       NC_CACHE.put(track, engine.key, answer);
       if (recentKey) NC_RECENT.put(recentKey, answer, Date.now());
+      NC_DEV_WRITE('[NC-LANES] ' + engine.key + ' result=ok ahead=' + ahead + ' winner=' + lane + ' order=' + order.join(',') + ' times=' + laneTimes.join(','));
       NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + lane + ' ahead=' + ahead + ' codec=' + (answer.codec || '?') + ' ms=' + (Date.now() - start));
       NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=ok ' + NC_DIAG.report());
       return answer;
@@ -4467,6 +4470,7 @@ var NC_BRIDGES = (function () {
         var rmedia = runLane(rl, track, rtill, false, engine);
         if (rmedia && !laneCodecOk(rl, rmedia)) rmedia = null;
         var ranswer = toAudioAnswer(rmedia, rl);
+        laneTimes.push(rl + ':' + (Date.now() - rstart));
         if (!ranswer) {
           NC_DIAG.lane(rl, false, Date.now() - rstart, '');
           NC_ADAPT.observe(rl, Date.now() - rstart, false);
@@ -4477,12 +4481,14 @@ var NC_BRIDGES = (function () {
         NC_DIAG.lane(rl, true, Date.now() - rstart, (rmedia && rmedia.provider) || '');
         NC_CACHE.put(track, engine.key, ranswer);
         if (recentKey) NC_RECENT.put(recentKey, ranswer, Date.now());
+        NC_DEV_WRITE('[NC-LANES] ' + engine.key + ' result=ok ahead=' + ahead + ' winner=' + rl + ' rescue=1 order=' + order.join(',') + ' times=' + laneTimes.join(','));
         NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + rl + ' ahead=' + ahead + ' codec=' + (ranswer.codec || '?') + ' ms=' + (Date.now() - start) + ' rescue=1');
         NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=ok ' + NC_DIAG.report());
         return ranswer;
       }
     }
     if (recentKey) NC_RECENT.put(recentKey, null, Date.now());
+    NC_DEV_WRITE('[NC-LANES] ' + engine.key + ' result=miss ahead=' + ahead + ' order=' + order.join(',') + ' times=' + laneTimes.join(','));
     NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' result=miss ahead=' + ahead + ' tried=' + lanesTried + ' lanes=' + order.join(',') + ' ms=' + (Date.now() - start));
     NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=miss ' + NC_DIAG.report());
     return null;
