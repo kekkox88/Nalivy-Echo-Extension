@@ -17,19 +17,20 @@ class NalivyCoreExtensionTest {
     @Test
     fun laneOrderPutsHqLanesBeforeLossy() {
         val hq = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_ADAPTIVE)
-        // Neptune is the first lane (instant miss for other artists); Qobuz FLAC is next.
+        // Fastest lanes first: Neptune (instant miss for other artists), NetEase FLAC, Qobuz FLAC.
         assertEquals("neptune", hq.split(",").first())
         // Every HQ lane comes before every lossy lane in HQ-first engines.
         val lanes = hq.split(",")
         val firstLossy = lanes.indexOfFirst { it != "neptune" && !it.endsWith("-hq") }
         assertEquals(4, firstLossy)
-        assertEquals(listOf("neptune", "qobuz-hq", "netease-hq", "tido-hq"), lanes.take(4))
+        assertEquals(listOf("neptune", "netease-hq", "qobuz-hq", "tido-hq"), lanes.take(4))
+        assertEquals("jiosaavn", lanes[4])
         assertEquals(true, hq.indexOf("youtube") > hq.indexOf("tido-hq"))
         assertEquals(true, hq.indexOf("jiosaavn") > hq.indexOf("tido-hq"))
         val lossy = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_LOSSY)
-        assertEquals("netease-lossy", lossy.split(",").first())
-        // 320 kbps AAC/MP3 lanes come before YouTube Opus; Tido lossy is last.
-        assertEquals(true, lossy.indexOf("jiosaavn") < lossy.indexOf("youtube"))
+        // Fastest lossy lane first: JioSaavn, then NetEase, Qobuz, YouTube, Tido.
+        assertEquals("jiosaavn", lossy.split(",").first())
+        assertEquals(true, lossy.indexOf("netease-lossy") < lossy.indexOf("qobuz-lossy"))
         assertEquals(true, lossy.indexOf("qobuz-lossy") < lossy.indexOf("youtube"))
         assertEquals(true, lossy.indexOf("youtube") < lossy.indexOf("tido-lossy"))
         // Colibrì is the lossy data saver.

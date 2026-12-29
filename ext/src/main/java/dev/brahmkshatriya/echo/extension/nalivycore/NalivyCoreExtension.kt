@@ -415,19 +415,20 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
         const val DURATION_LOOKUP_MS = 2200L
 
         /**
-         * Lane order sent to main.js as the optional "laneOrder" setting.
-         * HQ-first engines: Nalivy Neptune first (instant miss for other artists), then Qobuz FLAC
-         * (6-9 s), NetEase FLAC and Tido HQ; lossy lanes come after, so YouTube or JioSaavn never
-         * use the HQ budget before a FLAC answer.
-         * Lossy engines: 320 kbps AAC/MP3 first (NetEase, JioSaavn, Qobuz MP3), then
-         * YouTube Music (Opus ~160 kbps, best quality per byte), then Tido lossy.
+         * Lane order sent to main.js as the optional "laneOrder" setting. Fastest lanes first.
+         * HQ-first engines: Nalivy Neptune first (instant miss for other artists), then NetEase
+         * FLAC (~0.5-2 s), then Qobuz FLAC (6-9 s) and Tido HQ; lossy rescue after them
+         * (JioSaavn ~0.5-1.5 s, NetEase, Qobuz, YouTube, Tido), so no lossy lane uses the HQ
+         * budget before a FLAC answer.
+         * Lossy engines: JioSaavn AAC/MP3 (~0.5-1.5 s), NetEase 320, Qobuz MP3 320,
+         * YouTube Music (Opus), Tido lossy.
          */
         fun laneOrderFor(engine: String?): String {
             val e = engine.orEmpty().lowercase(Locale.ROOT)
             return if (e.contains("lossy") || e.contains("colibr"))
-                "netease-lossy,jiosaavn,qobuz-lossy,youtube,tido-lossy"
+                "jiosaavn,netease-lossy,qobuz-lossy,youtube,tido-lossy"
             else
-                "neptune,qobuz-hq,netease-hq,tido-hq,qobuz-lossy,netease-lossy,jiosaavn,youtube"
+                "neptune,netease-hq,qobuz-hq,tido-hq,jiosaavn,netease-lossy,qobuz-lossy,youtube,tido-lossy"
         }
 
         /** Echo stream_quality value -> Nalivy engine. Echo default is medium. */

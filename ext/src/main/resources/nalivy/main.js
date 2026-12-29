@@ -3738,8 +3738,11 @@ var NC_BRIDGES = (function () {
     //   Nuvola HQ       -> always FLAC first (Hi-Res); lossy only as rescue after the HQ window.
     //   Nuvola Lossy    -> lossy only, never FLAC.
     // NC_LANE_RANK records real latencies and moves the lane that worked to the front.
-    var HQ_ORDER = ['neptune', 'qobuz-hq', 'netease-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
-    var LOSSY_ORDER = ['qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
+    // Fastest lanes first: Neptune is an instant miss for artists outside its catalog,
+    // NetEase FLAC answers in ~0.5-2 s, Qobuz FLAC needs 6-9 s, Tido is slow/unstable.
+    // Lossy rescue: JioSaavn answers in ~0.5-1.5 s, then NetEase, Qobuz, YouTube, Tido.
+    var HQ_ORDER = ['neptune', 'netease-hq', 'qobuz-hq', 'tido-hq', 'jiosaavn', 'netease-lossy', 'qobuz-lossy', 'youtube', 'tido-lossy'];
+    var LOSSY_ORDER = ['jiosaavn', 'netease-lossy', 'qobuz-lossy', 'youtube', 'tido-lossy'];
     var HQ_LANES = { 'neptune': true, 'qobuz-hq': true, 'tido-hq': true, 'netease-hq': true };
     var ENGINES = {
       adaptive: {
@@ -3979,6 +3982,9 @@ var NC_BRIDGES = (function () {
         myspoti.storage.set(STORE_KEY, out);
       } catch (ignored) {}
     }
+    // Expected lane time (ms) before a real measurement exists.
+    var SPEED = { neptune: 1500, 'netease-hq': 2500, 'qobuz-hq': 6500, 'tido-hq': 6500,
+      jiosaavn: 1500, 'netease-lossy': 3000, 'qobuz-lossy': 4500, youtube: 5000, 'tido-lossy': 5000 };
     function order(lanes) {
       loadBad();
       var now = Date.now(), goodMs = {};
@@ -3987,13 +3993,18 @@ var NC_BRIDGES = (function () {
       // moves behind the fresh lanes of its own group only.
       var hqFirst = lanes.length > 0 && NC_ENGINES.isHqLane(lanes[0]) === true;
       function kind(l) { var hq = NC_ENGINES.isHqLane(l) === true; return hqFirst ? (hq ? 0 : 1) : (hq ? 1 : 0); }
-      function status(l) { if (goodMs[l] != null) return 0; return (bad[l] && bad[l] > now) ? 2 : 1; }
+      // Fastest lanes in front: measured lane time when the lane answered, the expected
+      // time otherwise. A slow lane that answered once (Qobuz at 7 s) no longer jumps
+      // ahead of a fast untried lane (NetEase at 2.5 s); a failed lane stays behind.
+      function isBad(l) { return !!(bad[l] && bad[l] > now); }
+      function eta(l) { return goodMs[l] != null ? goodMs[l] : (SPEED[l] || 3000); }
       return lanes.slice().sort(function (a, b) {
         var ka = kind(a), kb = kind(b);
         if (ka !== kb) return ka - kb;
-        var sa = status(a), sb = status(b);
-        if (sa !== sb) return sa - sb;
-        if (sa === 0 && goodMs[a] !== goodMs[b]) return goodMs[a] - goodMs[b];
+        var ba = isBad(a) ? 1 : 0, bb = isBad(b) ? 1 : 0;
+        if (ba !== bb) return ba - bb;
+        var ea = eta(a), eb = eta(b);
+        if (ea !== eb) return ea - eb;
         return lanes.indexOf(a) - lanes.indexOf(b);
       });
     }
@@ -4342,7 +4353,8 @@ var NC_BRIDGES = (function () {
         }
       }
     } catch (ignored) {}
-    var order = (hintOrder || NC_LANE_RANK.order(engine.order)).filter(laneEnabled);
+    // The host order (Echo) is the base; the lane rank still moves the fastest lane in front.
+    var order = NC_LANE_RANK.order(hintOrder || engine.order).filter(laneEnabled);
     // Ahead calls (Smart Queue) of an HQ-first engine warm HQ lanes only: a speculative lossy
     // answer must not take the place of the FLAC the foreground call can still find.
     // A lossy engine keeps its lossy order for ahead calls too.

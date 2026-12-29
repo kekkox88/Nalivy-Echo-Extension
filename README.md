@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.26, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.27, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Qobuz (HQ FLAC / lossy MP3)
@@ -43,11 +43,11 @@ adds one:
     the CDN, googlevideo hops) and no audio bytes are read into memory.
   - Matching is strict on artist: a song with the right title by another artist is
     never played. Duration is compared when known.
-  - Lane order (`laneOrder`): in HQ-first engines all HQ lanes come first (Neptune,
-    Qobuz HQ, NetEase HQ, Tido HQ; Tido is off by default in Echo), then the lossy
-    lanes (Qobuz lossy, NetEase lossy, JioSaavn, YouTube Music). No lossy lane can
+  - Lane order (`laneOrder`): fastest lanes first. In HQ-first engines all HQ lanes come first
+    (Neptune, NetEase HQ, Qobuz HQ, Tido HQ; Tido is off by default in Echo), then
+    the lossy lanes (JioSaavn, NetEase lossy, Qobuz lossy, YouTube Music, Tido lossy). No lossy lane can
     use the HQ budget before a FLAC answer.
-    Lossy engines: NetEase lossy, JioSaavn, Qobuz lossy, YouTube Music, Tido lossy:
+    Lossy engines: JioSaavn, NetEase lossy, Qobuz lossy, YouTube Music, Tido lossy:
     the 320 kbps AAC/MP3 lanes come first, then YouTube Opus (~160 kbps, best quality
     per byte) as fallback.
   - Echo injects the network state. It is exposed as `myspoti.network.metered`
