@@ -2970,14 +2970,17 @@ var NC_BRIDGES = (function () {
     // parallel when the host supports http.all; otherwise they stay sequential.
     var hasIsrc = !!isrc, resolveOnly = hasIsrc || firstAvailable();
     var resolved = null, search = null;
+    // qbz-api often answers in 6-8 s: give /resolve and /search up to 9 s, always clamped
+    // to the lane deadline.
+    var QBZ_RESOLVE_MS = 9000, QBZ_SEARCH_MS = 8000;
     if (resolveOnly) {
-      if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, 7000);
+      if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, QBZ_RESOLVE_MS);
     } else if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
       // Respect the lane deadline: the batch must never wait longer than the caller allows.
       var qleft = Math.max(400, deadline - Date.now() - 150);
       var reqs = [];
-      if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(7000, qleft)) });
-      reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(5000, qleft)) });
+      if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(QBZ_RESOLVE_MS, qleft)) });
+      reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(QBZ_SEARCH_MS, qleft)) });
       try {
         var allRes = myspoti.http.all(reqs);
         if (resolveUrl) resolved = allRes && allRes[0];
@@ -2995,8 +2998,8 @@ var NC_BRIDGES = (function () {
         search = norm(search);
       } catch (e) { resolved = null; search = null; }
     }
-    if (resolveUrl && !resolved) resolved = httpJson(resolveUrl, deadline, null, 7000);
-    if (!resolveOnly && !search) search = httpJson(searchUrl, deadline, null, 5000);
+    if (resolveUrl && !resolved) resolved = httpJson(resolveUrl, deadline, null, QBZ_RESOLVE_MS);
+    if (!resolveOnly && !search) search = httpJson(searchUrl, deadline, null, QBZ_SEARCH_MS);
     if (resolveUrl && resolved) {
       if (resolved.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
@@ -3005,7 +3008,7 @@ var NC_BRIDGES = (function () {
     // First Available or ISRC given, but /resolve had no match (and is not an outage): /search once.
     if (resolveOnly && !search && !matches.length && deadline - Date.now() > 2200 &&
         !(resolved && (resolved.status === 429 || qobuzOutage(resolved.status)))) {
-      search = httpJson(searchUrl, deadline, null, 5000);
+      search = httpJson(searchUrl, deadline, null, QBZ_SEARCH_MS);
     }
     if (!matches.length && search) {
       if (search.status === 429) { coolDown(key, 60000); return null; }
@@ -3021,7 +3024,7 @@ var NC_BRIDGES = (function () {
     for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
       for (var i = 0; i < cfg.tiers.length && deadline - Date.now() > 900; i++) {
         var streamUrl = cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({ quality: cfg.tiers[i] });
-        var stream = httpJson(streamUrl, deadline, null, 7000);
+        var stream = httpJson(streamUrl, deadline, null, 9000);
         // Single retry on timeout (network blip): one short attempt before giving up.
         if (!stream.data && stream.status === 0 && deadline - Date.now() > 2500) {
           stream = httpJson(streamUrl, deadline, null, 2000);
@@ -4177,14 +4180,16 @@ var NC_BRIDGES = (function () {
       }
     }
     // HQ modes give the FLAC/Hi-Res lanes a bounded window; lossy lanes run after it.
-    // Keep a real slice of the call budget for the lossy lanes: when the song has no
-    // FLAC (or the catalogue match fails) it must still play in AAC/MP3.
+    // Keep a small slice of the call budget for the lossy lanes: when the song has no
+    // FLAC (or the catalogue match fails) it must still play in AAC/MP3. The slice is
+    // one lossy lane only: a big reserve steals time from the FLAC lanes (Qobuz can
+    // answer in 7-9 s), and then a song with FLAC falls back to lossy for nothing.
     var lossyLeft = 0;
     for (var c = 0; c < order.length; c++) if (!NC_ENGINES.isHqLane(order[c])) lossyLeft++;
     var total = Math.max(0, deadline - start);
     var lossyReserve = 0;
     if (engine.hqWindow > 0 && lossyLeft > 0) {
-      lossyReserve = Math.min(6500, Math.max(3000, Math.round(total * 0.4)));
+      lossyReserve = Math.min(3800, Math.max(2600, Math.round(total * 0.22)));
       lossyReserve = Math.min(lossyReserve, Math.max(0, total - 2600));
     }
     // Useful minimum time for each lossy lane (search + stream).
@@ -4235,9 +4240,10 @@ var NC_BRIDGES = (function () {
       }
       var answer = toAudioAnswer(media, lane);
       if (!answer) {
-        NC_ADAPT.observe(lane, Date.now() - laneStart, false);
         NC_DIAG.lane(lane, false, Date.now() - laneStart, '');
-        // Only a lane that used its full cap is marked down; a cut slice is not a real failure.
+        // Only a lane that used its full cap is marked down; a slice cut by the HQ window
+        // or by a reserve is not a real failure (it must not shrink the lane cap either).
+        if (slice >= cap - 400 || !hqLane) NC_ADAPT.observe(lane, Date.now() - laneStart, false);
         if (slice >= cap - 400) NC_LANE_RANK.failed(lane);
         continue;
       }
