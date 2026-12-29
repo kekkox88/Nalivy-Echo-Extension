@@ -401,7 +401,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
         const val ENGINE_ADAPTIVE = "Nuvola Adaptive"
         const val ENGINE_HQ = "Nuvola HQ"
         const val ENGINE_LOSSY = "Nuvola Lossy"
-        const val AUDIO_BUDGET_MS = 14000L
+        const val AUDIO_BUDGET_MS = 18000L
         const val DOWNLOAD_BUDGET_MS = 26000L
         const val DURATION_LOOKUP_MS = 2200L
 

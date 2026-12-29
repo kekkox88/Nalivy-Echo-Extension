@@ -877,7 +877,7 @@ var NETEASE_FAST = (function () {
         cacheKeys.push(cacheKey);
         matchCache[cacheKey] = {at:Date.now(),matches:matches};
         if(cacheableMatches(matches))saveEvidence('netease_catalog_hits_v1',hitHash,{matches:matches.map(function(r){return {id:String(r.id),duration:Number(r.duration),matched:r.matched===true};})});
-        if(!matches.length&&missHash){try{var stamp=Date.now();sharedMiss=myspoti.storage.get('netease_match_miss_v3')||{};Object.keys(sharedMiss).forEach(function(k){if(Number(sharedMiss[k])<=stamp)delete sharedMiss[k];});sharedMiss[missHash]=stamp+matchMissTtl(track);var keys=Object.keys(sharedMiss);if(keys.length>32)delete sharedMiss[keys[0]];myspoti.storage.set('netease_match_miss_v3',sharedMiss);}catch(ignored){}}
+        if(!matches.length&&missHash){try{var stamp=Date.now();sharedMiss=myspoti.storage.get('netease_match_miss_v3')||{};Object.keys(sharedMiss).forEach(function(k){if(Number(sharedMiss[k])<=stamp)delete sharedMiss[k];});sharedMiss[missHash]=stamp+matchMissTtl(track);if(complete&&candidateCount>0){var altBrHash=evidenceHash(key+'|'+(compressedOnly?999:320));if(altBrHash)sharedMiss[altBrHash]=stamp+matchMissTtl(track);}var keys=Object.keys(sharedMiss);while(keys.length>32)delete sharedMiss[keys.shift()];myspoti.storage.set('netease_match_miss_v3',sharedMiss);}catch(ignored){}}
       }
       while (cacheKeys.length > 100) {
         var oldest = cacheKeys.shift();
@@ -2973,9 +2973,11 @@ var NC_BRIDGES = (function () {
     if (resolveOnly) {
       if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, 7000);
     } else if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
+      // Respect the lane deadline: the batch must never wait longer than the caller allows.
+      var qleft = Math.max(400, deadline - Date.now() - 150);
       var reqs = [];
-      if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json' }, timeout: 7000 });
-      reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json' }, timeout: 5000 });
+      if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(7000, qleft)) });
+      reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(5000, qleft)) });
       try {
         var allRes = myspoti.http.all(reqs);
         if (resolveUrl) resolved = allRes && allRes[0];
@@ -4024,6 +4026,16 @@ var NC_BRIDGES = (function () {
     'netease-hq': 'NetEase', 'netease-lossy': 'NetEase',
     'jiosaavn': 'JioSaavn', 'youtube': 'YouTube'
   };
+  // A source turned off in the settings leaves the lane order: it can never answer and
+  // must not take a slice of the time budget.
+  function laneEnabled(lane) {
+    if (lane === 'qobuz-hq' || lane === 'qobuz-lossy') return settingOn('enable_qobuz', true);
+    if (lane === 'tido-hq' || lane === 'tido-lossy') return settingOn('enable_tido', true);
+    if (lane === 'netease-hq' || lane === 'netease-lossy') return settingOn('enable_netease', true);
+    if (lane === 'jiosaavn') return settingOn('enable_jiosaavn', true);
+    if (lane === 'youtube') return settingOn('enable_ytm', true) || settingOn('enable_ytv', true);
+    return false;
+  }
   function runLane(lane, track, till, forDownload, engine) {
     if (till - Date.now() < 400) return null;
     if (lane === 'qobuz-hq') return settingOn('enable_qobuz', true) ? NC_BRIDGES.qobuzHq(track, till) : null;
@@ -4120,7 +4132,9 @@ var NC_BRIDGES = (function () {
       return cached;
     }
     // Same track asked again right away (ahead prefetch + playback): reuse the last result.
-    var recentKey = track._nalivyRefresh === true ? '' : NC_RECENT.key(track, engine.key);
+    // An ahead call of an HQ-first engine tries HQ lanes only, so its miss is not a real
+    // answer for the playback call: never reuse it there.
+    var recentKey = track._nalivyRefresh === true || (ahead && !engine.saveData) ? '' : NC_RECENT.key(track, engine.key);
     if (recentKey) {
       var recent = NC_RECENT.get(recentKey, Date.now());
       if (recent !== undefined) {
@@ -4148,7 +4162,7 @@ var NC_BRIDGES = (function () {
         }
       }
     } catch (ignored) {}
-    var order = hintOrder || NC_LANE_RANK.order(engine.order);
+    var order = (hintOrder || NC_LANE_RANK.order(engine.order)).filter(laneEnabled);
     // Ahead calls (Smart Queue) of an HQ-first engine warm HQ lanes only: a speculative lossy
     // answer must not take the place of the FLAC the foreground call can still find.
     // A lossy engine keeps its lossy order for ahead calls too.
@@ -4163,29 +4177,56 @@ var NC_BRIDGES = (function () {
       }
     }
     // HQ modes give the FLAC/Hi-Res lanes a bounded window; lossy lanes run after it.
-    var windowEnd = engine.hqWindow > 0 ? Math.min(deadline, start + engine.hqWindow) : deadline;
+    // Keep a real slice of the call budget for the lossy lanes: when the song has no
+    // FLAC (or the catalogue match fails) it must still play in AAC/MP3.
+    var lossyLeft = 0;
+    for (var c = 0; c < order.length; c++) if (!NC_ENGINES.isHqLane(order[c])) lossyLeft++;
+    var total = Math.max(0, deadline - start);
+    var lossyReserve = 0;
+    if (engine.hqWindow > 0 && lossyLeft > 0) {
+      lossyReserve = Math.min(6500, Math.max(3000, Math.round(total * 0.4)));
+      lossyReserve = Math.min(lossyReserve, Math.max(0, total - 2600));
+    }
+    // Useful minimum time for each lossy lane (search + stream).
+    var lossyMin = { 'netease-lossy': 2600, 'jiosaavn': 2200, 'qobuz-lossy': 4800, 'youtube': 3200, 'tido-lossy': 2500 };
+    var windowEnd = engine.hqWindow > 0 ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
     var lanesTried = 0;
     for (var i = 0; i < order.length; i++) {
-      if (deadline - Date.now() < 1100) break;
+      if (deadline - Date.now() < 800) break;
       var lane = order[i];
+      var hqLane = NC_ENGINES.isHqLane(lane);
       lanesTried++;
-      var limit = NC_ENGINES.isHqLane(lane) ? windowEnd : deadline;
+      // Lanes of the same class still to try, this one included.
+      var sameLeft = 0;
+      for (var r = i; r < order.length; r++) if (NC_ENGINES.isHqLane(order[r]) === hqLane) sameLeft++;
+      var limit = hqLane ? windowEnd : deadline;
       var cap = NC_ADAPT.cap(lane, NC_ENGINES.laneCap(lane, engine));
       var till = Math.min(limit, Date.now() + cap);
-      // Keep a slice of the budget for the HQ lanes that come after this one: a slow
-      // lane (Qobuz answers in 5-9 s) must not starve the faster FLAC lanes (NetEase,
-      // Tido), especially when the host gives a short budget for a picked song.
-      if (NC_ENGINES.isHqLane(lane)) {
-        var hqAfter = 0;
-        for (var h = i + 1; h < order.length; h++) if (NC_ENGINES.isHqLane(order[h])) hqAfter++;
-        if (hqAfter > 0) {
-          var reserve = Math.min(hqAfter * 1800, Math.max(0, deadline - Date.now() - 1200));
-          till = Math.min(till, deadline - reserve);
+      var left = limit - Date.now();
+      if (hqLane && sameLeft > 1) {
+        // Keep a slice of the HQ window for the HQ lanes that come after this one: a slow
+        // lane (Qobuz answers in 5-9 s) must not starve the faster FLAC lanes (NetEase,
+        // Tido), especially when the host gives a short budget for a picked song.
+        var reserve = Math.min((sameLeft - 1) * 1800, Math.max(0, left - 900));
+        till = Math.min(till, limit - reserve);
+      }
+      if (!hqLane && sameLeft > 1) {
+        // Lossy rescue: keep the useful minimum of the lossy lanes that come next, so a
+        // slow lane does not eat the slice of the lanes behind it and every enabled
+        // lane gets a real attempt.
+        var laterMin = 0;
+        for (var r2 = i + 1; r2 < order.length; r2++) {
+          if (!NC_ENGINES.isHqLane(order[r2])) laterMin += lossyMin[order[r2]] || 2000;
         }
+        var share = Math.max(1400, left - laterMin);
+        // A slice far below what this lane needs cannot finish: keep the time for the
+        // lanes behind it.
+        if (share < (lossyMin[lane] || 1800) - 600) continue;
+        till = Math.min(till, Date.now() + Math.min(cap, share));
       }
       var slice = till - Date.now();
       // No time left in the window: skip the lane without marking it as failed.
-      if (slice < 900) continue;
+      if (slice < 800) continue;
       var laneStart = Date.now();
       var media = runLane(lane, track, till, false, engine);
       if (media && !laneCodecOk(lane, media)) {
