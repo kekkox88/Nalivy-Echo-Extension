@@ -361,10 +361,19 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
         val source = Streamable.Source.Http(
             request = url.toGetRequest(headers),
             type = Streamable.SourceType.Progressive,
-            quality = 100,
+            quality = qualityFor(codec),
             title = if (codec.isBlank()) "Nalivy Core" else "Nalivy Core · $codec"
         )
         return source.toMedia()
+    }
+
+    // Real quality label: FLAC highest, then AAC/MP3, then Opus. Combine reads the source
+    // title and this value to know when a lossy answer can be replaced by FLAC elsewhere.
+    private fun qualityFor(codec: String): Int = when (codec.trim().lowercase(Locale.ROOT)) {
+        "flac" -> 100
+        "aac", "m4a", "mp3", "mp4", "mp4-container" -> 60
+        "opus" -> 50
+        else -> 100
     }
 
     private fun downloadMedia(raw: String): Streamable.Media {
@@ -382,7 +391,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             Streamable.Source.Http(
                 request = url.toGetRequest(headers),
                 type = Streamable.SourceType.Progressive,
-                quality = 100,
+                quality = qualityFor(format.ifBlank { provider }),
                 title = title
             )
         }
@@ -407,8 +416,9 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
 
         /**
          * Lane order sent to main.js as the optional "laneOrder" setting.
-         * HQ-first engines: only HQ lanes first (NetEase FLAC, Qobuz HQ, Tido HQ); lossy lanes
-         * come after, so YouTube or JioSaavn never use the HQ budget before a FLAC answer.
+         * HQ-first engines: Qobuz FLAC first (it is the FLAC source that answers in 6-9 s), then
+         * NetEase FLAC and Tido HQ; lossy lanes come after, so YouTube or JioSaavn never use the
+         * HQ budget before a FLAC answer.
          * Lossy engines: 320 kbps AAC/MP3 first (NetEase, JioSaavn, Qobuz MP3), then
          * YouTube Music (Opus ~160 kbps, best quality per byte), then Tido lossy.
          */
@@ -417,7 +427,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             return if (e.contains("lossy") || e.contains("colibr"))
                 "netease-lossy,jiosaavn,qobuz-lossy,youtube,tido-lossy"
             else
-                "netease-hq,qobuz-hq,tido-hq,qobuz-lossy,netease-lossy,jiosaavn,youtube"
+                "qobuz-hq,netease-hq,tido-hq,qobuz-lossy,netease-lossy,jiosaavn,youtube"
         }
 
         /** Echo stream_quality value -> Nalivy engine. Echo default is medium. */

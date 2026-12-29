@@ -2970,9 +2970,10 @@ var NC_BRIDGES = (function () {
     // parallel when the host supports http.all; otherwise they stay sequential.
     var hasIsrc = !!isrc, resolveOnly = hasIsrc || firstAvailable();
     var resolved = null, search = null;
-    // qbz-api often answers in 6-8 s: give /resolve and /search up to 9 s, always clamped
-    // to the lane deadline.
-    var QBZ_RESOLVE_MS = 9000, QBZ_SEARCH_MS = 8000;
+    // qbz-api often answers in 6-8 s: give /resolve and /search up to 8 s, always clamped
+    // to the lane deadline. Qobuz runs first among the HQ lanes, so a slow answer still
+    // fits the 10 s lane cap (resolve + stream).
+    var QBZ_RESOLVE_MS = 8000, QBZ_SEARCH_MS = 7000;
     if (resolveOnly) {
       if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, QBZ_RESOLVE_MS);
     } else if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
@@ -3575,7 +3576,7 @@ var NC_BRIDGES = (function () {
     //   Nuvola HQ       -> always FLAC first (Hi-Res); lossy only as rescue after the HQ window.
     //   Nuvola Lossy    -> lossy only, never FLAC.
     // NC_LANE_RANK records real latencies and moves the lane that worked to the front.
-    var HQ_ORDER = ['netease-hq', 'qobuz-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
+    var HQ_ORDER = ['qobuz-hq', 'netease-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
     var LOSSY_ORDER = ['qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
     var HQ_LANES = { 'qobuz-hq': true, 'tido-hq': true, 'netease-hq': true };
     var ENGINES = {

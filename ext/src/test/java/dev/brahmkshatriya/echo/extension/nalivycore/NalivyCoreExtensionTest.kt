@@ -17,12 +17,13 @@ class NalivyCoreExtensionTest {
     @Test
     fun laneOrderPutsHqLanesBeforeLossy() {
         val hq = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_ADAPTIVE)
-        assertEquals("netease-hq", hq.split(",").first())
+        // Qobuz FLAC is the first lane: it answers in 6-9 s and must own the full window.
+        assertEquals("qobuz-hq", hq.split(",").first())
         // Every HQ lane comes before every lossy lane in HQ-first engines.
         val lanes = hq.split(",")
         val firstLossy = lanes.indexOfFirst { !it.endsWith("-hq") }
         assertEquals(3, firstLossy)
-        assertEquals(listOf("netease-hq", "qobuz-hq", "tido-hq"), lanes.take(3))
+        assertEquals(listOf("qobuz-hq", "netease-hq", "tido-hq"), lanes.take(3))
         assertEquals(true, hq.indexOf("youtube") > hq.indexOf("tido-hq"))
         assertEquals(true, hq.indexOf("jiosaavn") > hq.indexOf("tido-hq"))
         val lossy = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_LOSSY)
