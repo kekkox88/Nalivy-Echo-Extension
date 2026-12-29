@@ -136,6 +136,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             false
         ),
         SettingSwitch("Song cache", "cacheSongs", "Reuses the audio address already found for a song for a few minutes.", true),
+        SettingSwitch("First Available", "firstAvailable", "Asks a backup source only when needed: no parallel backup search (Qobuz /search and Tido fallback searches run only if the first request finds nothing).", false),
         SettingSwitch("Qobuz · HQ and lossy", "enable_qobuz", "Use Qobuz for HQ (FLAC) and lossy (MP3) audio.", true),
         SettingSwitch("Tido · HQ and lossy", "enable_tido", "Use Tido for HQ (FLAC) and lossy (AAC) audio. Off by default in Echo: its search often answers 403, so it mostly repeats NetEase and costs time.", false),
         SettingSwitch("NetEase · HQ and lossy", "enable_netease", "Use NetEase for FLAC (HQ) and AAC/MP3 (lossy) audio.", true),
@@ -168,6 +169,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             "debugLogs" -> (s?.getBoolean("debugLogs") ?: false).toString()
             "cacheSongs", "enable_qobuz", "enable_netease", "enable_jiosaavn", "enable_ytm" ->
                 (s?.getBoolean(key) ?: true).toString()
+            "firstAvailable" -> (s?.getBoolean("firstAvailable") ?: false).toString()
             "enable_tido" -> (s?.getBoolean("enable_tido") ?: false).toString()
             // Explicit lane order for Echo: reliable and exact first, then the other lanes.
             "laneOrder" -> laneOrderFor(

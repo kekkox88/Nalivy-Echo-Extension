@@ -1199,6 +1199,10 @@ var NALIVY_CORE_MATCH = (function () {
       return scoreOne(track, relayCandidate(mapped));
     },
     titleScore: function (mapped, track) { return Math.round(titleSim(cleanTitle(track && track.title), cleanTitle(mapped && mapped.title)) * 100) / 100; },
+    sameTitle: function (mapped, track) {
+      var a = cleanTitle(track && track.title), b = cleanTitle(mapped && mapped.title);
+      return !!a && a === b;
+    },
     artistScore: function (mapped, track) { return Math.round(artistSim(track && (track.artist || track.artists), mapped && mapped.artist) * 100) / 100; },
     hasArtist: hasArtist,
     durationDelta: function (mapped, track) {
@@ -2721,6 +2725,13 @@ var NC_BRIDGES = (function () {
   function hasFeature(name) {
     try { return !!(myspoti.features && myspoti.features.indexOf(name) >= 0); } catch (ignored) { return false; }
   }
+  // First Available: no speculative backup requests; a lane asks the next source only if needed.
+  function firstAvailable() {
+    try {
+      var v = myspoti.settings.get('firstAvailable');
+      return v === true || String(v).toLowerCase() === 'true' || String(v) === '1';
+    } catch (ignored) { return false; }
+  }
   function query(params) {
     try { if (typeof myspoti.query === 'function') return myspoti.query(params); } catch (ignored) {}
     var parts = [];
@@ -2845,8 +2856,12 @@ var NC_BRIDGES = (function () {
         if (track && track.durationMs && mapped2.duration && Math.abs(durDiff) > tol) continue;
         var isrcMatch = !!(track.isrc && mapped2.isrc && String(track.isrc).toUpperCase() === String(mapped2.isrc).toUpperCase());
         if (!isrcMatch) {
+          // Align with Combine: a lenient match keeps the complete normalized title
+          // (featured credits aside) and a close primary artist. A shortened title
+          // ("Evil" for "Evil Deeds") is never accepted on title alone.
+          if (!NALIVY_CORE_MATCH.relay.sameTitle(mapped2, track)) continue;
           if (tScore < 0.85) continue;
-          if (hasWantedArtist && aScore < 0.40) continue;
+          if (hasWantedArtist && aScore < 0.60) continue;
         }
         var score2 = Math.round(tScore * 70 + aScore * 20 + (isrcMatch ? 10 : 0));
         best.push({ item: mapped2, score: Math.min(100, score2), isrcMatched: isrcMatch });
@@ -2953,9 +2968,9 @@ var NC_BRIDGES = (function () {
     // ISRC present: /resolve alone is enough (one round trip less); /search is only a
     // fallback when /resolve finds nothing. Without ISRC, /resolve and /search run in
     // parallel when the host supports http.all; otherwise they stay sequential.
-    var hasIsrc = !!isrc;
+    var hasIsrc = !!isrc, resolveOnly = hasIsrc || firstAvailable();
     var resolved = null, search = null;
-    if (hasIsrc) {
+    if (resolveOnly) {
       if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, 7000);
     } else if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
       var reqs = [];
@@ -2979,14 +2994,14 @@ var NC_BRIDGES = (function () {
       } catch (e) { resolved = null; search = null; }
     }
     if (resolveUrl && !resolved) resolved = httpJson(resolveUrl, deadline, null, 7000);
-    if (!hasIsrc && !search) search = httpJson(searchUrl, deadline, null, 5000);
+    if (!resolveOnly && !search) search = httpJson(searchUrl, deadline, null, 5000);
     if (resolveUrl && resolved) {
       if (resolved.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
       addResolved(resolved.data);
     }
-    // ISRC given but /resolve had no match (and is not an outage): try /search once.
-    if (hasIsrc && !search && !matches.length && deadline - Date.now() > 2200 &&
+    // First Available or ISRC given, but /resolve had no match (and is not an outage): /search once.
+    if (resolveOnly && !search && !matches.length && deadline - Date.now() > 2200 &&
         !(resolved && (resolved.status === 429 || qobuzOutage(resolved.status)))) {
       search = httpJson(searchUrl, deadline, null, 5000);
     }
@@ -3333,6 +3348,14 @@ var NC_BRIDGES = (function () {
     var info = flacInfo(body);
     var codec = info ? 'flac' : (body.substring(4, 8) === 'ftyp' ? 'aac' : '');
     if (!codec) return null;
+    // Slow hosts (tracks.monochrome.st) cap each connection below what a hi-res FLAC needs:
+    // refuse an address that would stall the player instead of returning it.
+    var crHead = hdr(head, 'content-range'), mtHead = /\/(\d+)\s*$/.exec(crHead);
+    var totalBytes = mtHead ? Number(mtHead[1]) : Number(hdr(head, 'content-length') || 0);
+    if (slowHostRefuse(url, totalBytes, track, info)) {
+      try { myspoti.log('[NC-TIDO] skip slow host codec=' + codec + ' bytes=' + (totalBytes || 0)); } catch (ignored) {}
+      return null;
+    }
     var out = {
       url: url, codec: codec, format: codec, provider: 'Monochrome',
       isrcMatched: !!(wantIsrc && String(match.isrc || '').toUpperCase() === wantIsrc),
@@ -3401,6 +3424,16 @@ var NC_BRIDGES = (function () {
     }
     return out;
   }
+  // Monochrome caps each connection: hi-res or high-bitrate FLAC is refused on that host.
+  var SLOW_HOSTS = /(?:^|\.)monochrome\.st$/i, SLOW_HOST_MAX_KBPS = 2400;
+  function slowHostRefuse(url, bytes, track, info) {
+    var m = /^https:\/\/([^/?#]+)/i.exec(String(url || ''));
+    if (!m || !SLOW_HOSTS.test(m[1].toLowerCase())) return false;
+    if (info && (Number(info.bitDepth) > 16 || Number(info.sampleRate) > 48000)) return true;
+    var total = Number(bytes) || 0, dur = Number(track && track.durationMs || 0) / 1000;
+    if (!(total > 0) || !(dur > 1)) return false;
+    return total * 8 / 1000 / dur > SLOW_HOST_MAX_KBPS;
+  }
   function resolveTido(cfg, track, deadline) {
     var key = 'tido:' + cfg.base;
     var lossy = cfg.lossy === true;
@@ -3447,7 +3480,8 @@ var NC_BRIDGES = (function () {
     //    then Monochrome, then GD Studio. Meting is the fastest HQ source, so try it before Monochrome.
     if (deadline - Date.now() < 1200) return null;
     // Run the NetEase, Monochrome and GD searches together when the host supports http.all.
-    var prefetched = fallbackPrefetch(track, lossy, deadline);
+    // First Available skips that speculative batch and asks each fallback only if needed.
+    var prefetched = firstAvailable() ? null : fallbackPrefetch(track, lossy, deadline);
     var ne = fallbackNetEase(lossy, track, deadline, prefetched ? prefetched.ne : undefined);
     if (ne) {
       try { myspoti.log('[NC-TIDO] result=found via=netease-meting ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
@@ -3894,6 +3928,21 @@ var NC_BRIDGES = (function () {
     return { key: key, get: get, put: put, clear: clear, TTL: TTL_MS };
   })();
 
+  /* ── NC_DIAG · compact diagnostics ──────────────────────────────────────────────── */
+  // Bounded ring for the current call: lane, hit/miss, ms and provider only. No URL,
+  // token, query or track text; written to the log only when debugLogs is on.
+  var NC_DIAG = (function () {
+    var rows = [], MAX = 12;
+    function clear() { rows = []; }
+    function lane(name, ok, ms, extra) {
+      var tag = String(extra || '').replace(/[^a-z0-9_.-]/gi, '').slice(0, 16);
+      rows.push(String(name) + '=' + (ok ? 'ok' : 'miss') + ':' + Math.max(0, Math.round(Number(ms) || 0)) + (tag ? ':' + tag : ''));
+      if (rows.length > MAX) rows.shift();
+    }
+    function report() { return rows.join(' '); }
+    return { clear: clear, lane: lane, report: report };
+  })();
+
   /* ── NC_HOOKS · lanes ────────────────────────────────────────────────────────────── */
   function codecOf(media) {
     var f = String((media && (media.codec || media.format)) || '').toLowerCase();
@@ -4054,6 +4103,7 @@ var NC_BRIDGES = (function () {
     var start = Date.now();
     var engine = NC_ENGINES.current();
     var ahead = track.ahead === true;
+    NC_DIAG.clear();
 
     // Smart Queue (Gastone): ahead calls are the pre-fetch of the next queue songs.
     // When Smart Queue is off, the next song is only resolved when it really plays.
@@ -4066,6 +4116,7 @@ var NC_BRIDGES = (function () {
     var cached = track._nalivyRefresh === true ? null : NC_CACHE.get(track, engine.key);
     if (cached) {
       NC_DEV_WRITE('[NC-CACHE] hit engine=' + engine.key + ' ahead=' + ahead + ' left_ms=' + cached.expiresInMs);
+      NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=cache');
       return cached;
     }
     // Same track asked again right away (ahead prefetch + playback): reuse the last result.
@@ -4074,6 +4125,7 @@ var NC_BRIDGES = (function () {
       var recent = NC_RECENT.get(recentKey, Date.now());
       if (recent !== undefined) {
         NC_DEV_WRITE('[NC-DEDUP] reuse ' + (recent ? 'hit' : 'miss') + ' engine=' + engine.key + ' ahead=' + ahead);
+        NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=dedup');
         return recent;
       }
     }
@@ -4143,19 +4195,23 @@ var NC_BRIDGES = (function () {
       var answer = toAudioAnswer(media, lane);
       if (!answer) {
         NC_ADAPT.observe(lane, Date.now() - laneStart, false);
+        NC_DIAG.lane(lane, false, Date.now() - laneStart, '');
         // Only a lane that used its full cap is marked down; a cut slice is not a real failure.
         if (slice >= cap - 400) NC_LANE_RANK.failed(lane);
         continue;
       }
       NC_ADAPT.observe(lane, Date.now() - laneStart, true);
       NC_LANE_RANK.found(lane, Date.now() - start);
+      NC_DIAG.lane(lane, true, Date.now() - laneStart, (media && media.provider) || '');
       NC_CACHE.put(track, engine.key, answer);
       if (recentKey) NC_RECENT.put(recentKey, answer, Date.now());
       NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + lane + ' ahead=' + ahead + ' codec=' + (answer.codec || '?') + ' ms=' + (Date.now() - start));
+      NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=ok ' + NC_DIAG.report());
       return answer;
     }
     if (recentKey) NC_RECENT.put(recentKey, null, Date.now());
     NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' result=miss ahead=' + ahead + ' tried=' + lanesTried + ' lanes=' + order.join(',') + ' ms=' + (Date.now() - start));
+    NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=miss ' + NC_DIAG.report());
     return null;
   });
 
