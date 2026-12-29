@@ -3681,7 +3681,7 @@ var NC_BRIDGES = (function () {
     var DEFAULT_CAPS = {
       neptune: 3500,
       'qobuz-hq': 10000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
-      'netease-hq': 3500, 'netease-lossy': 3500, jiosaavn: 2500, youtube: 6000
+      'netease-hq': 3500, 'netease-lossy': 3500, jiosaavn: 3000, youtube: 6000
     };
     var ENGINE_CAPS = {
       lossy: { 'qobuz-lossy': 6000, 'tido-lossy': 5000, 'netease-lossy': 5000, jiosaavn: 4500, youtube: 9000 }
@@ -3932,6 +3932,7 @@ var NC_BRIDGES = (function () {
   var NC_ADAPT = (function () {
     var STORE_KEY = 'nc_lane_latency_v1', loaded = false, stats = {};
     var MAX_AGE = 10 * 60 * 1000, MAX_ENTRIES = 12;
+    var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'tido-lossy': 2400, 'qobuz-lossy': 3000 };
     function load() {
       if (loaded) return;
       loaded = true;
@@ -3978,7 +3979,10 @@ var NC_BRIDGES = (function () {
       var out = base;
       if (s.ms > 0 && !(s.fail > 0)) out = Math.min(base, Math.max(1800, Math.round(s.ms * 2 + 1200)));
       if (s.fail > 0) out = Math.min(out, Math.max(1500, Math.round(base * (s.fail >= 2 ? 0.5 : 0.7))));
-      return Math.max(900, out);
+      // Never shrink a lane below the time its own admission check needs: JioSaavn asks
+      // for 2000 ms and YouTube returns null under 1600 ms, so a learned small cap made
+      // those lanes answer instantly with "budget" for 10 minutes.
+      return Math.max(LANE_FLOOR[lane] || 900, out);
     }
     function reset() { stats = {}; save(); }
     return { observe: observe, cap: cap, reset: reset };
@@ -4275,7 +4279,8 @@ var NC_BRIDGES = (function () {
       lossyReserve = Math.min(lossyReserve, Math.max(0, total - 2600));
     }
     // Useful minimum time for each lossy lane (search + stream).
-    var lossyMin = { 'netease-lossy': 2600, 'jiosaavn': 2200, 'qobuz-lossy': 4800, 'youtube': 3200, 'tido-lossy': 2500 };
+    var lossyMin = { 'netease-lossy': 2600, 'jiosaavn': 2400, 'qobuz-lossy': 4800, 'youtube': 3200, 'tido-lossy': 2500 };
+    var skippedLossy = [];
     var windowEnd = engine.hqWindow > 0 ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
     var lanesTried = 0;
     for (var i = 0; i < order.length; i++) {
@@ -4294,7 +4299,10 @@ var NC_BRIDGES = (function () {
         // Keep a slice of the HQ window for the HQ lanes that come after this one: a slow
         // lane (Qobuz answers in 5-9 s) must not starve the faster FLAC lanes (NetEase,
         // Tido), especially when the host gives a short budget for a picked song.
-        var reserve = Math.min((sameLeft - 1) * 1800, Math.max(0, left - 900));
+        // 900 ms per later HQ lane, and at least 2200 ms for this lane when the window allows:
+        // with a short picked-song budget the first lane (Neptune, then Qobuz) still gets a
+        // real slice instead of a 900 ms stub that cannot finish.
+        var reserve = Math.min((sameLeft - 1) * 900, Math.max(0, left - 2200));
         till = Math.min(till, limit - reserve);
       }
       if (!hqLane && sameLeft > 1) {
@@ -4308,12 +4316,12 @@ var NC_BRIDGES = (function () {
         var share = Math.max(1400, left - laterMin);
         // A slice far below what this lane needs cannot finish: keep the time for the
         // lanes behind it.
-        if (share < (lossyMin[lane] || 1800) - 600) continue;
+        if (share < (lossyMin[lane] || 1800) - 600) { skippedLossy.push(lane); continue; }
         till = Math.min(till, Date.now() + Math.min(cap, share));
       }
       var slice = till - Date.now();
       // No time left in the window: skip the lane without marking it as failed.
-      if (slice < 800) continue;
+      if (slice < 800) { if (!hqLane) skippedLossy.push(lane); continue; }
       var laneStart = Date.now();
       var media = runLane(lane, track, till, false, engine);
       if (media && !laneCodecOk(lane, media)) {
@@ -4337,6 +4345,39 @@ var NC_BRIDGES = (function () {
       NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + lane + ' ahead=' + ahead + ' codec=' + (answer.codec || '?') + ' ms=' + (Date.now() - start));
       NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=ok ' + NC_DIAG.report());
       return answer;
+    }
+    // Rescue pass: the main loop skipped some lossy lanes to keep time for the lanes after
+    // them (usually YouTube). If those failed fast (YouTube rate cap, empty answer), the
+    // time is still there: give it to the skipped lossy lanes, cheapest need first.
+    if (skippedLossy.length && deadline - Date.now() >= 1600) {
+      var rescueOrder = ['jiosaavn', 'netease-lossy', 'tido-lossy', 'qobuz-lossy'];
+      for (var ri = 0; ri < rescueOrder.length; ri++) {
+        var rl = rescueOrder[ri];
+        if (skippedLossy.indexOf(rl) < 0 || !laneEnabled(rl)) continue;
+        var rleft = deadline - Date.now();
+        var rneed = lossyMin[rl] || 2000;
+        if (rleft < rneed - 400) continue;
+        var rcap = NC_ADAPT.cap(rl, NC_ENGINES.laneCap(rl, engine));
+        var rtill = Math.min(deadline, Date.now() + Math.min(Math.max(rcap, rneed), rleft));
+        if (rtill - Date.now() < 800) continue;
+        var rstart = Date.now();
+        var rmedia = runLane(rl, track, rtill, false, engine);
+        if (rmedia && !laneCodecOk(rl, rmedia)) rmedia = null;
+        var ranswer = toAudioAnswer(rmedia, rl);
+        if (!ranswer) {
+          NC_DIAG.lane(rl, false, Date.now() - rstart, '');
+          NC_ADAPT.observe(rl, Date.now() - rstart, false);
+          continue;
+        }
+        NC_ADAPT.observe(rl, Date.now() - rstart, true);
+        NC_LANE_RANK.found(rl, Date.now() - start);
+        NC_DIAG.lane(rl, true, Date.now() - rstart, (rmedia && rmedia.provider) || '');
+        NC_CACHE.put(track, engine.key, ranswer);
+        if (recentKey) NC_RECENT.put(recentKey, ranswer, Date.now());
+        NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + rl + ' ahead=' + ahead + ' codec=' + (ranswer.codec || '?') + ' ms=' + (Date.now() - start) + ' rescue=1');
+        NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=ok ' + NC_DIAG.report());
+        return ranswer;
+      }
     }
     if (recentKey) NC_RECENT.put(recentKey, null, Date.now());
     NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' result=miss ahead=' + ahead + ' tried=' + lanesTried + ' lanes=' + order.join(',') + ' ms=' + (Date.now() - start));
@@ -4388,7 +4429,7 @@ var NC_BRIDGES = (function () {
   });
 
   myspoti.provide('status', function () {
-    return { live: true, detail: 'Qobuz, Tido, NetEase, JioSaavn, YTM, YTV' };
+    return { live: true, detail: 'Neptune, Qobuz, Tido, NetEase, JioSaavn, YTM, YTV' };
   });
 
   /* ── NC_EVENTS · Smart Queue snapshots and settings changes ──────────────────────── */
