@@ -2991,7 +2991,7 @@ var NC_BRIDGES = (function () {
     // qbz-api often answers in 6-8 s: give /resolve and /search up to 8 s, always clamped
     // to the lane deadline. Qobuz runs first among the HQ lanes, so a slow answer still
     // fits the 10 s lane cap (resolve + stream).
-    var QBZ_RESOLVE_MS = 8000, QBZ_SEARCH_MS = 7000;
+    var QBZ_RESOLVE_MS = 12000, QBZ_SEARCH_MS = 10000;
     if (resolveOnly) {
       if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, QBZ_RESOLVE_MS);
     } else if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
@@ -3049,10 +3049,10 @@ var NC_BRIDGES = (function () {
     for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
       for (var i = 0; i < cfg.tiers.length && deadline - Date.now() > 900; i++) {
         var streamUrl = cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({ quality: cfg.tiers[i] });
-        var stream = httpJson(streamUrl, deadline, null, 9000);
+        var stream = httpJson(streamUrl, deadline, null, 12000);
         // Single retry on timeout (network blip): one short attempt before giving up.
         if (!stream.data && stream.status === 0 && deadline - Date.now() > 2500) {
-          stream = httpJson(streamUrl, deadline, null, 2000);
+          stream = httpJson(streamUrl, deadline, null, 3000);
         }
         if (stream.status === 429) { coolDown(key, coolAfter(429, stream)); return null; }
         if (qobuzOutage(stream.status)) { coolDown(key, 45000); return null; }
@@ -3695,7 +3695,7 @@ var NC_BRIDGES = (function () {
       reqs.push({ url: url, headers: { 'User-Agent': UA, 'Accept': 'application/json' }, timeout: ms });
       kinds.push(kind);
     }
-    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 5000);
+    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 8000);
     if (flags.tido) add('tido', TIDO_HQ.base + '/search?' + query({ q: 'warmup', quality: 'HIRES', exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false' }), 2500);
     if (flags.netease) add('netease', NE_SEARCH + '?' + query({ s: 'warmup', type: 1, limit: 1, offset: 0 }), 2000);
     if (flags.neptune) add('neptune', NEPTUNE_CATALOG, 2000);
@@ -3730,7 +3730,7 @@ var NC_BRIDGES = (function () {
       if (kind === 'qobuz') {
           if (st === 429) coolDown(qKey, coolAfter(429, r, 60000));
           else if (st === 401 || st === 403 || st >= 500) coolDown(qKey, 45000);
-          else if (!ok) { slow.push('qobuz-hq'); slow.push('qobuz-lossy'); }
+          else if (!ok && st > 0) { slow.push('qobuz-hq'); slow.push('qobuz-lossy'); }
         } else if (kind === 'tido') {
           if (!ok) { coolDown(tKey, st === 429 ? coolAfter(429, r, 300000) : 300000); slow.push('tido-hq'); }
         } else if (kind === 'neptune' && ok) {
