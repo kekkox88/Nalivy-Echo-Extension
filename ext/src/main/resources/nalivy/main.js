@@ -2663,9 +2663,10 @@ var NC_YTM = (function () {
     }};
 }());
 /* ── Nalivy Core bridges: Qobuz and Tido lanes.
- *    Qobuz HQ      -> https://qbz-api.fly.dev/qobuz/61191d  (hi-res-24 / hi-res / lossless FLAC)
- *    Qobuz lossy   -> https://qbz-api.fly.dev/qobuz/2ebaba  (MP3 320)
- *    Tido HQ/lossy -> Tido manifest endpoints; when Tido answers 403 the lane falls back to
+ *    Qobuz HQ      -> https://qbz-api.fly.dev/qobuz/2fa85f  (hi-res / lossless FLAC)
+ *    Qobuz lossy   -> https://qbz-api.fly.dev/qobuz/5abf43  (MP3 320)
+ *    Tido HQ/lossy -> https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e
+ *                     (single manifest; HIRES/LOSSLESS for HQ, HIGH/LOW for lossy); when Tido answers 403 the lane falls back to
  *                     Monochrome (apiv2.monochrome.st, tracks.monochrome.st), then NetEase direct
  *                     search + Meting (qijieya) parallel lanes, then GD Studio,
  *                     the same fallbacks used by Tido-Bridge-Revera 1.3.1 (GPL-3.0).
@@ -2675,10 +2676,10 @@ var NC_YTM = (function () {
  * ─────────────────────────────────────────────────────────────────────────────────── */
 var NC_BRIDGES = (function () {
   'use strict';
-     var QOBUZ_HQ = { base: 'https://qbz-api.fly.dev/qobuz/61191d', provider: 'Qobuz', tiers: ['hi-res', 'lossless'] };
-  var QOBUZ_LOSSY = { base: 'https://qbz-api.fly.dev/qobuz/2ebaba', provider: 'Qobuz', tiers: ['mp3'] };
-  var TIDO_HQ = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/1b744751b50e47b3b43c6974a3efe602', provider: 'Tido', tiers: ['HIRES', 'LOSSLESS'], lossy: false };
-  var TIDO_LOSSY = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/b5b972aa6e264584b13b2b099397c6dc', provider: 'Tido', tiers: ['HIGH', 'LOW'], lossy: true };
+  var QOBUZ_HQ = { base: 'https://qbz-api.fly.dev/qobuz/2fa85f', provider: 'Qobuz', tiers: ['hi-res', 'lossless'] };
+  var QOBUZ_LOSSY = { base: 'https://qbz-api.fly.dev/qobuz/5abf43', provider: 'Qobuz', tiers: ['mp3'] };
+  var TIDO_HQ = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', provider: 'Tido', tiers: ['HIRES', 'LOSSLESS'], lossy: false };
+  var TIDO_LOSSY = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', provider: 'Tido', tiers: ['HIGH', 'LOW'], lossy: true };
   var MONO_BASES = ['https://apiv2.monochrome.st/default', 'https://tracks.monochrome.st'];
   var NE_SEARCH = 'https://music.163.com/api/cloudsearch/pc';
   var METING = 'https://api.qijieya.cn/meting/';
@@ -2949,10 +2950,14 @@ var NC_BRIDGES = (function () {
     // /resolve first (fast, Qobuz-Bridge style); /search only if /resolve found nothing.
     // /search uses a tidy title + first artist so qbz-api answers in ~2-4 s instead of 5-9 s.
     function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
-    // /resolve and /search run in parallel when the host supports http.all, so a slow
-    // /resolve does not delay /search (and vice versa). Otherwise they stay sequential.
+    // ISRC present: /resolve alone is enough (one round trip less); /search is only a
+    // fallback when /resolve finds nothing. Without ISRC, /resolve and /search run in
+    // parallel when the host supports http.all; otherwise they stay sequential.
+    var hasIsrc = !!isrc;
     var resolved = null, search = null;
-    if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
+    if (hasIsrc) {
+      if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, 7000);
+    } else if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
       var reqs = [];
       if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json' }, timeout: 7000 });
       reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json' }, timeout: 5000 });
@@ -2974,11 +2979,16 @@ var NC_BRIDGES = (function () {
       } catch (e) { resolved = null; search = null; }
     }
     if (resolveUrl && !resolved) resolved = httpJson(resolveUrl, deadline, null, 7000);
-    if (!search) search = httpJson(searchUrl, deadline, null, 5000);
+    if (!hasIsrc && !search) search = httpJson(searchUrl, deadline, null, 5000);
     if (resolveUrl && resolved) {
       if (resolved.status === 429) { coolDown(key, 60000); return null; }
       if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
       addResolved(resolved.data);
+    }
+    // ISRC given but /resolve had no match (and is not an outage): try /search once.
+    if (hasIsrc && !search && !matches.length && deadline - Date.now() > 2200 &&
+        !(resolved && (resolved.status === 429 || qobuzOutage(resolved.status)))) {
+      search = httpJson(searchUrl, deadline, null, 5000);
     }
     if (!matches.length && search) {
       if (search.status === 429) { coolDown(key, 60000); return null; }
@@ -3097,7 +3107,57 @@ var NC_BRIDGES = (function () {
     if ((r.status === 301 || r.status === 302 || r.status === 303 || r.status === 307 || r.status === 308) && /^https:\/\//i.test(loc)) return loc;
     return '';
   }
-  function metingResolve(id, br, deadline, lossy) {
+  // Meting ID→URL cache: the same NetEase ID does not repeat the redirect request.
+  // Short TTL; a stale URL that fails the probe is dropped and resolved again.
+  var metingCache = {}, METING_TTL = 5 * 60 * 1000, METING_STORE = 'nc_meting_url_v1', metingLoaded = false;
+  function loadMeting() {
+    if (metingLoaded) return;
+    metingLoaded = true;
+    try {
+      var v = myspoti.storage.get(METING_STORE), now = Date.now();
+      if (v && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object Array]') {
+        Object.keys(v).forEach(function (k) {
+          var e = v[k];
+          if (e && now - Number(e.at) >= 0 && now - Number(e.at) <= METING_TTL && e.urls && e.urls.length) metingCache[k] = e;
+        });
+      }
+    } catch (ignored) {}
+  }
+  function saveMeting() {
+    try {
+      var now = Date.now(), keys = Object.keys(metingCache).filter(function (k) {
+        var e = metingCache[k], age = now - Number(e && e.at || 0);
+        return e && age >= 0 && age <= METING_TTL;
+      });
+      keys.sort(function (a, b) { return Number(metingCache[a].at) - Number(metingCache[b].at); });
+      while (keys.length > 24) delete metingCache[keys.shift()];
+      var out = {};
+      keys.forEach(function (k) { out[k] = metingCache[k]; });
+      myspoti.storage.set(METING_STORE, out);
+    } catch (ignored) {}
+  }
+  function metingCacheKey(id, br) { return String(id) + '|' + String(br); }
+  function metingCached(id, br) {
+    loadMeting();
+    var e = metingCache[metingCacheKey(id, br)], now = Date.now();
+    if (!e || now - Number(e.at) < 0 || now - Number(e.at) > METING_TTL || !e.urls || !e.urls.length) return null;
+    return e.urls.slice(0);
+  }
+  function metingRemember(id, br, list) {
+    loadMeting();
+    metingCache[metingCacheKey(id, br)] = { at: Date.now(), urls: list.slice(0, 4) };
+    saveMeting();
+  }
+  function metingForget(id, br) {
+    loadMeting();
+    delete metingCache[metingCacheKey(id, br)];
+    saveMeting();
+  }
+  function metingResolve(id, br, deadline, lossy, noCache) {
+    if (!noCache) {
+      var hit = metingCached(id, br);
+      if (hit) return hit;
+    }
     var plan = metingPlan(br);
     var urls = plan.map(function (b) { return metingUrl(id, b); });
     var answers = [];
@@ -3132,20 +3192,10 @@ var NC_BRIDGES = (function () {
       }
       return b.br - a.br;
     });
+    metingRemember(id, br, list);
     return list;
   }
-  function fallbackNetEase(lossy, track, deadline) {
-    var q = queryOf(track);
-    if (!q) return null;
-    var r = httpJson(NE_SEARCH + '?' + query({ s: q, type: 1, limit: 5, offset: 0 }), deadline,
-      { 'Referer': 'https://music.163.com/' }, 4000);
-    var songs = r.data && r.data.result && r.data.result.songs;
-    if (!songs || !songs.length) return null;
-    var best = pickNe(songs, track);
-    if (!best) return null;
-    var br = lossy ? 320 : 999;
-    var list = metingResolve(best.id, br, deadline, lossy);
-    if (!list) return null;
+  function metingTry(list, track, deadline, lossy) {
     for (var i = 0; i < list.length && deadline - Date.now() > 700; i++) {
       var probe = probeFile(list[i].url, track, deadline);
       if (!probe) continue;
@@ -3165,13 +3215,42 @@ var NC_BRIDGES = (function () {
     }
     return null;
   }
-  function fallbackGd(track, deadline) {
-    if (cooled('gd')) return null;
-    if (deadline - Date.now() < 6000) return null;
+  function fallbackNetEase(lossy, track, deadline, neData) {
     var q = queryOf(track);
     if (!q) return null;
-    var s = httpJson(GD_BASE + '?' + query({ types: 'search', source: 'netease', name: q, count: 10, pages: 1 }), deadline, null, 6000);
-    var items = s.data;
+    var data = neData;
+    if (data === undefined) {
+      var r = httpJson(NE_SEARCH + '?' + query({ s: q, type: 1, limit: 5, offset: 0 }), deadline,
+        { 'Referer': 'https://music.163.com/' }, 4000);
+      data = r.data;
+    }
+    var songs = data && data.result && data.result.songs;
+    if (!songs || !songs.length) return null;
+    var best = pickNe(songs, track);
+    if (!best) return null;
+    var br = lossy ? 320 : 999;
+    var list = metingResolve(best.id, br, deadline, lossy);
+    var out = list ? metingTry(list, track, deadline, lossy) : null;
+    if (!out && metingCached(best.id, br)) {
+      // The cached redirect may have expired: resolve once more without the cache.
+      metingForget(best.id, br);
+      if (deadline - Date.now() > 1500) {
+        var live = metingResolve(best.id, br, deadline, lossy, true);
+        if (live) out = metingTry(live, track, deadline, lossy);
+      }
+    }
+    return out || null;
+  }
+  function fallbackGd(track, deadline, gdData) {
+    if (cooled('gd')) return null;
+    if (deadline - Date.now() < 6000) return null;
+    var items = gdData;
+    if (items === undefined) {
+      var q = queryOf(track);
+      if (!q) return null;
+      var s = httpJson(GD_BASE + '?' + query({ types: 'search', source: 'netease', name: q, count: 10, pages: 1 }), deadline, null, 6000);
+      items = s.data;
+    }
     if (Object.prototype.toString.call(items) !== '[object Array]' || !items.length) return null;
     var best = null, bestScore = 0;
     for (var i = 0; i < items.length; i++) {
@@ -3211,11 +3290,17 @@ var NC_BRIDGES = (function () {
     }
     return null;
   }
-  function monoResolve(track, deadline) {
+  function monoResolve(track, deadline, prefetched) {
     if (cooled('mono')) return null;
     if (deadline - Date.now() < 1700) return null;
-    var res = monoSearch(queryOf(track), deadline);
-    if (!res && clean(track.isrc)) res = monoSearch(clean(track.isrc), deadline);
+    var res = null;
+    if (prefetched) {
+      if (prefetched.tracks && prefetched.tracks.length) res = prefetched;
+      else if (clean(track.isrc) && deadline - Date.now() > 2200) res = monoSearch(clean(track.isrc), deadline);
+    } else {
+      res = monoSearch(queryOf(track), deadline);
+      if (!res && clean(track.isrc)) res = monoSearch(clean(track.isrc), deadline);
+    }
     if (!res || !res.tracks.length) return null;
     var wantIsrc = clean(track.isrc).toUpperCase(), match = null;
     if (wantIsrc) {
@@ -3256,6 +3341,64 @@ var NC_BRIDGES = (function () {
     if (info) { out.bitDepth = info.bitDepth; out.sampleRate = info.sampleRate; }
     if (Number(track.durationMs || 0) > 0) out.durationMs = Math.round(Number(track.durationMs));
     saveRec(track, out);
+    return out;
+  }
+  // First-stage fallback searches (NetEase, Monochrome, GD Studio): one http.all batch when
+  // the host supports it, so the slowest search does not add to the others' time.
+  function fallbackPrefetch(track, lossy, deadline) {
+    if (!(hasFeature('http.all') && typeof myspoti.http.all === 'function')) return null;
+    var left = deadline - Date.now();
+    if (left < 1500) return null;
+    var q = queryOf(track);
+    if (!q) return null;
+    var reqs = [], meta = [];
+    var laneMs = Math.max(1400, Math.min(2400, Math.floor(left / 2)));
+    function add(kind, base, url, headers, ms) {
+      reqs.push({
+        url: url, headers: Object.assign({ 'User-Agent': UA }, headers || {}),
+        timeout: Math.max(1200, Math.min(ms, laneMs))
+      });
+      meta.push({ kind: kind, base: base });
+    }
+    if (!cooled('ne:' + NE_SEARCH)) {
+      add('ne', '', NE_SEARCH + '?' + query({ s: q, type: 1, limit: 5, offset: 0 }), { 'Referer': 'https://music.163.com/' }, 3000);
+    }
+    for (var i = 0; i < MONO_BASES.length; i++) {
+      var mb = MONO_BASES[i];
+      if (cooled('mono:' + mb)) continue;
+      add('mono', mb, mb + '/search/tracks?' + query({ q: q, limit: 12 }), null, 2000);
+      break;
+    }
+    if (!lossy && !cooled('gd')) {
+      add('gd', '', GD_BASE + '?' + query({ types: 'search', source: 'netease', name: q, count: 10, pages: 1 }), null, 3000);
+    }
+    if (reqs.length < 2) return null;
+    var answers;
+    try { answers = myspoti.http.all(reqs); } catch (e) { return null; }
+    if (!answers || !answers.length) return null;
+    function jsonOf(r) {
+      if (!r || r.error || r.ok === false) return null;
+      var st = Number(r.status) || 0;
+      if (st >= 400 || st === 0) return null;
+      try {
+        var v = typeof r.json === 'function' ? r.json() : (typeof r.body === 'string' ? JSON.parse(r.body) : r.body);
+        return v && typeof v === 'object' ? v : null;
+      } catch (e) { return null; }
+    }
+    var out = {};
+    for (var j = 0; j < meta.length; j++) {
+      var m = meta[j], ans = answers[j];
+      if (m.kind === 'ne') out.ne = jsonOf(ans);
+      else if (m.kind === 'gd') {
+        var g = jsonOf(ans);
+        out.gd = Object.prototype.toString.call(g) === '[object Array]' ? g : null;
+      } else if (m.kind === 'mono') {
+        var st = Number(ans && ans.status) || 0;
+        if (st === 401 || st === 403 || st === 429 || st >= 500 || st === 0) coolDown('mono:' + m.base, 300000);
+        var d = jsonOf(ans);
+        out.mono = { base: m.base, tracks: d && Object.prototype.toString.call(d.tracks) === '[object Array]' ? d.tracks : [] };
+      }
+    }
     return out;
   }
   function resolveTido(cfg, track, deadline) {
@@ -3303,19 +3446,21 @@ var NC_BRIDGES = (function () {
     // 2) Fallbacks from Tido-Bridge-Revera 1.3.1: NetEase direct + Meting first (fast, ~1.6-2.7 s),
     //    then Monochrome, then GD Studio. Meting is the fastest HQ source, so try it before Monochrome.
     if (deadline - Date.now() < 1200) return null;
-    var ne = fallbackNetEase(lossy, track, deadline);
+    // Run the NetEase, Monochrome and GD searches together when the host supports http.all.
+    var prefetched = fallbackPrefetch(track, lossy, deadline);
+    var ne = fallbackNetEase(lossy, track, deadline, prefetched ? prefetched.ne : undefined);
     if (ne) {
       try { myspoti.log('[NC-TIDO] result=found via=netease-meting ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
       return ne;
     }
     if (deadline - Date.now() < 1200) { try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
-    var mono = monoResolve(track, deadline);
+    var mono = monoResolve(track, deadline, prefetched ? prefetched.mono : null);
     if (mono) {
       try { myspoti.log('[NC-TIDO] result=found via=monochrome ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
       return mono;
     }
     if (!lossy) {
-      var gd = fallbackGd(track, deadline);
+      var gd = fallbackGd(track, deadline, prefetched ? prefetched.gd : undefined);
       if (gd) { try { myspoti.log('[NC-TIDO] result=found via=gdstudio ms=' + (Date.now() - tidoStart)); } catch (ignored) {} return gd; }
     }
     try { var _tmm2 = myspoti.storage.get(_tmissKey) || {}; _tmm2[_ttrackId] = Date.now() + 60000; myspoti.storage.set(_tmissKey, _tmm2); } catch (ignored) {}
@@ -3663,6 +3808,92 @@ var NC_BRIDGES = (function () {
     return { order: order, found: found, failed: failed, reset: reset };
   })();
 
+  /* ── NC_ADAPT · adaptive lane timeouts ──────────────────────────────────────────── */
+  // Real lane times drive the next call's cap: a lane that answers fast gets a shorter
+  // window; a lane that keeps failing fails faster (never below 1.5 s, never above its cap).
+  var NC_ADAPT = (function () {
+    var STORE_KEY = 'nc_lane_latency_v1', loaded = false, stats = {};
+    var MAX_AGE = 10 * 60 * 1000, MAX_ENTRIES = 12;
+    function load() {
+      if (loaded) return;
+      loaded = true;
+      try {
+        var v = myspoti.storage.get(STORE_KEY), now = Date.now();
+        if (v && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object Array]') {
+          Object.keys(v).forEach(function (k) {
+            var s = v[k], age = now - Number(s && s.at || 0);
+            if (s && age >= 0 && age <= MAX_AGE) stats[k] = s;
+          });
+        }
+      } catch (ignored) {}
+    }
+    function save() {
+      try {
+        var now = Date.now(), keys = Object.keys(stats).filter(function (k) {
+          var age = now - Number(stats[k].at || 0); return age >= 0 && age <= MAX_AGE;
+        });
+        keys.sort(function (a, b) { return Number(stats[a].at) - Number(stats[b].at); });
+        while (keys.length > MAX_ENTRIES) delete stats[keys.shift()];
+        var out = {};
+        keys.forEach(function (k) { out[k] = stats[k]; });
+        myspoti.storage.set(STORE_KEY, out);
+      } catch (ignored) {}
+    }
+    function observe(lane, ms, ok) {
+      load();
+      var s = stats[lane] || { ms: 0, fail: 0, at: 0 };
+      var took = Math.max(1, Math.round(Number(ms) || 1));
+      if (ok) {
+        s.ms = s.ms > 0 ? Math.round(s.ms * 0.6 + took * 0.4) : took;
+        s.fail = 0;
+      } else {
+        s.fail = Math.min(6, (Number(s.fail) || 0) + 1);
+      }
+      s.at = Date.now();
+      stats[lane] = s;
+      save();
+    }
+    function cap(lane, base) {
+      load();
+      var s = stats[lane], now = Date.now();
+      if (!s || now - Number(s.at || 0) > MAX_AGE || now < Number(s.at || 0) - 60000) return base;
+      var out = base;
+      if (s.ms > 0 && !(s.fail > 0)) out = Math.min(base, Math.max(1800, Math.round(s.ms * 2 + 1200)));
+      if (s.fail > 0) out = Math.min(out, Math.max(1500, Math.round(base * (s.fail >= 2 ? 0.5 : 0.7))));
+      return Math.max(900, out);
+    }
+    function reset() { stats = {}; save(); }
+    return { observe: observe, cap: cap, reset: reset };
+  })();
+
+  /* ── NC_RECENT · in-flight / recent request dedup ───────────────────────────────── */
+  // Hosts run script calls one at a time. A Smart Queue ahead call and the playback call
+  // for the same track can still arrive back to back: keep the last answer (or miss) for
+  // a few seconds and reuse it instead of running every lane twice.
+  var NC_RECENT = (function () {
+    var map = {}, TTL_MS = 6000, MAX = 16;
+    function key(track, engineKey) {
+      return [engineKey, norm(track.title), norm(track.artist || track.artists),
+        Math.round(Number(track.durationMs || 0) / 1000), norm(track.isrc), String(track.uri || '')].join('|');
+    }
+    function get(k, now) {
+      var e = map[k];
+      if (!e || now - e.at < 0 || now - e.at > TTL_MS) return undefined;
+      return e.answer;
+    }
+    function put(k, answer, now) {
+      map[k] = { at: now, answer: answer };
+      var keys = Object.keys(map);
+      if (keys.length > MAX) {
+        keys.sort(function (a, b) { return map[a].at - map[b].at; });
+        while (keys.length > MAX) delete map[keys.shift()];
+      }
+      return answer;
+    }
+    function clear() { map = {}; }
+    return { key: key, get: get, put: put, clear: clear, TTL: TTL_MS };
+  })();
+
   /* ── NC_HOOKS · lanes ────────────────────────────────────────────────────────────── */
   function codecOf(media) {
     var f = String((media && (media.codec || media.format)) || '').toLowerCase();
@@ -3837,6 +4068,15 @@ var NC_BRIDGES = (function () {
       NC_DEV_WRITE('[NC-CACHE] hit engine=' + engine.key + ' ahead=' + ahead + ' left_ms=' + cached.expiresInMs);
       return cached;
     }
+    // Same track asked again right away (ahead prefetch + playback): reuse the last result.
+    var recentKey = track._nalivyRefresh === true ? '' : NC_RECENT.key(track, engine.key);
+    if (recentKey) {
+      var recent = NC_RECENT.get(recentKey, Date.now());
+      if (recent !== undefined) {
+        NC_DEV_WRITE('[NC-DEDUP] reuse ' + (recent ? 'hit' : 'miss') + ' engine=' + engine.key + ' ahead=' + ahead);
+        return recent;
+      }
+    }
 
     var deadline = NC_ENGINES.deadlineFor(track, start, ahead ? engine.aheadBudget : engine.budget);
     // Optional host/lane order (e.g. Echo): an explicit list respected as given, limited to
@@ -3878,7 +4118,7 @@ var NC_BRIDGES = (function () {
       var lane = order[i];
       lanesTried++;
       var limit = NC_ENGINES.isHqLane(lane) ? windowEnd : deadline;
-      var cap = NC_ENGINES.laneCap(lane, engine);
+      var cap = NC_ADAPT.cap(lane, NC_ENGINES.laneCap(lane, engine));
       var till = Math.min(limit, Date.now() + cap);
       // Keep a slice of the budget for the HQ lanes that come after this one: a slow
       // lane (Qobuz answers in 5-9 s) must not starve the faster FLAC lanes (NetEase,
@@ -3894,6 +4134,7 @@ var NC_BRIDGES = (function () {
       var slice = till - Date.now();
       // No time left in the window: skip the lane without marking it as failed.
       if (slice < 900) continue;
+      var laneStart = Date.now();
       var media = runLane(lane, track, till, false, engine);
       if (media && !laneCodecOk(lane, media)) {
         NC_DEV_WRITE('[NC-CODEC] engine=' + engine.key + ' lane=' + lane + ' rejected codec=' + (codecOf(media) || '?'));
@@ -3901,15 +4142,19 @@ var NC_BRIDGES = (function () {
       }
       var answer = toAudioAnswer(media, lane);
       if (!answer) {
+        NC_ADAPT.observe(lane, Date.now() - laneStart, false);
         // Only a lane that used its full cap is marked down; a cut slice is not a real failure.
         if (slice >= cap - 400) NC_LANE_RANK.failed(lane);
         continue;
       }
+      NC_ADAPT.observe(lane, Date.now() - laneStart, true);
       NC_LANE_RANK.found(lane, Date.now() - start);
       NC_CACHE.put(track, engine.key, answer);
+      if (recentKey) NC_RECENT.put(recentKey, answer, Date.now());
       NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + lane + ' ahead=' + ahead + ' codec=' + (answer.codec || '?') + ' ms=' + (Date.now() - start));
       return answer;
     }
+    if (recentKey) NC_RECENT.put(recentKey, null, Date.now());
     NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' result=miss ahead=' + ahead + ' tried=' + lanesTried + ' lanes=' + order.join(',') + ' ms=' + (Date.now() - start));
     return null;
   });
@@ -3977,7 +4222,8 @@ var NC_BRIDGES = (function () {
         if (!e) return;
         if (e.key === 'cacheSongs' && !settingOn('cacheSongs', true)) NC_CACHE.clear();
         if (e.key === 'smartQueue' && !settingOn('smartQueue', true)) NC_QUEUE.setNext([]);
-        if (e.key === 'engine') NC_LANE_RANK.reset();
+        if (e.key === 'engine') { NC_LANE_RANK.reset(); NC_ADAPT.reset(); NC_RECENT.clear(); }
+        if (e.key === 'cacheSongs' && !settingOn('cacheSongs', true)) NC_RECENT.clear();
       });
     } catch (e) {
       logLine('setting event unavailable: ' + String(e).slice(0, 80));
