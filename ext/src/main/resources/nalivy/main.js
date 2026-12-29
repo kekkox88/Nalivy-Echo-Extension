@@ -3507,7 +3507,84 @@ var NC_BRIDGES = (function () {
     try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
     return null;
   }
+  /* ── Neptune (Nalivy Neptune): FLAC + MP3 catalog of TheNewGessiko / Nayelina.
+     catalog.json is public (~27 KB) at https://thenewgessiko.duckdns.org/flac/catalog.json.
+     The lane answers only for those artists; every other track is an instant miss (no network). */
+  var NEPTUNE_ROOT = 'https://thenewgessiko.duckdns.org/';
+  var NEPTUNE_CATALOG = NEPTUNE_ROOT + 'flac/catalog.json';
+  var NEPTUNE_ARTIST_KEYS = { 'thenewgessiko': 1, 'nayelina': 1, 'the profh3t': 1 };
+  var NEPTUNE_CACHE = { at: 0, list: null };
+  function neptuneKey(s) {
+    return fixText(String(s == null ? '' : s)).toLowerCase().normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '').replace(/['\u2019]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function neptuneWanted(track) {
+    var raw = [artistText(track && track.artists), track && track.artist].filter(Boolean).join(',');
+    return String(raw).split(/[,&/]|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b/i).map(neptuneKey).filter(Boolean);
+  }
+  function neptuneCatalog(deadline) {
+    if (NEPTUNE_CACHE.list && Date.now() - NEPTUNE_CACHE.at < 600000) return NEPTUNE_CACHE.list;
+    var left = deadline - Date.now() - 600;
+    if (left < 1000) return null;
+    var res = httpJson(NEPTUNE_CATALOG, deadline, { 'Cache-Control': 'no-cache' }, Math.min(3500, left));
+    if (!res || !res.data || Object.prototype.toString.call(res.data) !== '[object Array]') return null;
+    NEPTUNE_CACHE.list = res.data;
+    NEPTUNE_CACHE.at = Date.now();
+    return res.data;
+  }
+  function neptuneUrl(u) {
+    var s = String(u || '');
+    return /^https:\/\/thenewgessiko\.duckdns\.org\/flac\/[A-Z]{2}[A-Z0-9]{3}[0-9]{7}\.flac$/.test(s) ? s : '';
+  }
+  function resolveNeptune(track, deadline) {
+    var t0 = Date.now();
+    if (!track || !track.title) return null;
+    var wanted = neptuneWanted(track);
+    var inCatalog = false;
+    for (var wa = 0; wa < wanted.length; wa++) if (NEPTUNE_ARTIST_KEYS[wanted[wa]]) inCatalog = true;
+    if (!inCatalog) {
+      try { myspoti.log('[NC-NEPTUNE] result=miss artist-not-in-catalog ms=' + (Date.now() - t0)); } catch (ignored) {}
+      return null;
+    }
+    var list = neptuneCatalog(deadline);
+    if (!list) {
+      try { myspoti.log('[NC-NEPTUNE] result=miss catalog-unavailable ms=' + (Date.now() - t0)); } catch (ignored) {}
+      return null;
+    }
+    var wantIsrc = clean(track.isrc).toUpperCase();
+    var wantTitle = neptuneKey(track.title);
+    var wantDur = Number(track.durationMs || 0) || 0;
+    var best = null, bestScore = -1;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      if (!it || !it.title) continue;
+      var url = neptuneUrl(it.url || (it.streams && it.streams.flac));
+      if (!url) continue;
+      var isrcSame = !!(wantIsrc && String(it.isrc || '').toUpperCase() === wantIsrc);
+      if (!isrcSame) {
+        if (neptuneKey(it.title) !== wantTitle) continue;
+        var ca = String(it.artist || it.albumArtist || '').split(/[,&/]|\bfeat\.?\b|\bft\.?\b/i).map(neptuneKey);
+        if (!ca.some(function (n) { return wanted.indexOf(n) >= 0; })) continue;
+        var dur = Number(it.duration || 0) || 0;
+        if (wantDur > 0 && dur > 0 && Math.abs(dur - wantDur) > 6000) continue;
+      }
+      var score = (isrcSame ? 4 : 0) + (wantDur > 0 && Number(it.duration) > 0 && Math.abs(Number(it.duration) - wantDur) <= 1500 ? 2 : 0);
+      if (score > bestScore) { bestScore = score; best = it; }
+    }
+    if (!best) {
+      try { myspoti.log('[NC-NEPTUNE] result=miss no-match ms=' + (Date.now() - t0)); } catch (ignored) {}
+      return null;
+    }
+    var media = { url: neptuneUrl(best.url || (best.streams && best.streams.flac)), codec: 'flac', format: 'flac', provider: 'Nalivy Neptune', isrcMatched: bestScore >= 4 };
+    var depth = Number(best.bitDepth || 0), rate = Number(best.sampleRate || 0);
+    if (depth >= 8 && depth <= 32) media.bitDepth = Math.round(depth);
+    if (rate >= 8000 && rate <= 768000) media.sampleRate = Math.round(rate);
+    if (Number(best.duration) > 0) media.durationMs = Math.round(Number(best.duration));
+    try { myspoti.log('[NC-NEPTUNE] result=found ms=' + (Date.now() - t0) + ' isrc=' + (media.isrcMatched ? '1' : '0')); } catch (ignored) {}
+    return media;
+  }
   return {
+    neptune: function (track, deadline) { return resolveNeptune(track, deadline); },
     qobuzHq: function (track, deadline) { return resolveQobuz(QOBUZ_HQ, track, deadline); },
     qobuzLossy: function (track, deadline) { return resolveQobuz(QOBUZ_LOSSY, track, deadline); },
     tidoHq: function (track, deadline) { return resolveTido(TIDO_HQ, track, deadline); },
@@ -3576,9 +3653,9 @@ var NC_BRIDGES = (function () {
     //   Nuvola HQ       -> always FLAC first (Hi-Res); lossy only as rescue after the HQ window.
     //   Nuvola Lossy    -> lossy only, never FLAC.
     // NC_LANE_RANK records real latencies and moves the lane that worked to the front.
-    var HQ_ORDER = ['qobuz-hq', 'netease-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
+    var HQ_ORDER = ['neptune', 'qobuz-hq', 'netease-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
     var LOSSY_ORDER = ['qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube'];
-    var HQ_LANES = { 'qobuz-hq': true, 'tido-hq': true, 'netease-hq': true };
+    var HQ_LANES = { 'neptune': true, 'qobuz-hq': true, 'tido-hq': true, 'netease-hq': true };
     var ENGINES = {
       adaptive: {
         key: 'adaptive', label: 'Nuvola Adaptive',
@@ -3602,6 +3679,7 @@ var NC_BRIDGES = (function () {
       }
     };
     var DEFAULT_CAPS = {
+      neptune: 3500,
       'qobuz-hq': 10000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
       'netease-hq': 3500, 'netease-lossy': 3500, jiosaavn: 2500, youtube: 6000
     };
@@ -4026,6 +4104,7 @@ var NC_BRIDGES = (function () {
     } catch (e) { logLine('youtube: ' + String(e).slice(0, 90)); return null; }
   }
   var SOURCE_NAME = {
+    'neptune': 'Nalivy Neptune',
     'qobuz-hq': 'Qobuz', 'qobuz-lossy': 'Qobuz', 'tido-hq': 'Tido', 'tido-lossy': 'Tido',
     'netease-hq': 'NetEase', 'netease-lossy': 'NetEase',
     'jiosaavn': 'JioSaavn', 'youtube': 'YouTube'
@@ -4033,6 +4112,7 @@ var NC_BRIDGES = (function () {
   // A source turned off in the settings leaves the lane order: it can never answer and
   // must not take a slice of the time budget.
   function laneEnabled(lane) {
+    if (lane === 'neptune') return settingOn('enable_neptune', true);
     if (lane === 'qobuz-hq' || lane === 'qobuz-lossy') return settingOn('enable_qobuz', true);
     if (lane === 'tido-hq' || lane === 'tido-lossy') return settingOn('enable_tido', true);
     if (lane === 'netease-hq' || lane === 'netease-lossy') return settingOn('enable_netease', true);
@@ -4042,6 +4122,7 @@ var NC_BRIDGES = (function () {
   }
   function runLane(lane, track, till, forDownload, engine) {
     if (till - Date.now() < 400) return null;
+    if (lane === 'neptune') return settingOn('enable_neptune', true) ? NC_BRIDGES.neptune(track, till) : null;
     if (lane === 'qobuz-hq') return settingOn('enable_qobuz', true) ? NC_BRIDGES.qobuzHq(track, till) : null;
     if (lane === 'qobuz-lossy') return settingOn('enable_qobuz', true) ? NC_BRIDGES.qobuzLossy(track, till) : null;
     if (lane === 'tido-hq') return settingOn('enable_tido', true) ? NC_BRIDGES.tidoHq(track, till) : null;

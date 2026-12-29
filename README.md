@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.21, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.22, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Qobuz (HQ FLAC / lossy MP3)
