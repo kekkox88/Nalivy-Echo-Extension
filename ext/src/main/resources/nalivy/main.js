@@ -4017,7 +4017,13 @@ var NC_BRIDGES = (function () {
   var NC_ADAPT = (function () {
     var STORE_KEY = 'nc_lane_latency_v1', loaded = false, stats = {};
     var MAX_AGE = 10 * 60 * 1000, MAX_ENTRIES = 12;
-    var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'tido-lossy': 2400, 'qobuz-lossy': 3000 };
+    // HQ lanes need a useful minimum too. The NetEase FLAC lane reserves 1500 ms of its
+    // deadline for the stream URL: with a cap of 2450 ms (one failure) the catalogue search
+    // got 950 ms, timed out, counted as a second failure (cap 1750 ms) and then answered
+    // BUDGET_EXHAUSTED with no request at all, so JioSaavn AAC played where NetEase FLAC
+    // exists. Qobuz needs its 6-9 s window; Tido needs its host + fallback time.
+    var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'tido-lossy': 2400, 'qobuz-lossy': 3000,
+      'netease-hq': 3500, 'qobuz-hq': 8000, 'tido-hq': 4000 };
     function load() {
       if (loaded) return;
       loaded = true;
