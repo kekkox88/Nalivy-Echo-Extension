@@ -3841,8 +3841,9 @@ var NC_BRIDGES = (function () {
 
   /* ── NC_CACHE ────────────────────────────────────────────────────────────────────── */
   var NC_CACHE = (function () {
-    var STORE_KEY = 'nc_audio_cache_v1';
+    var STORE_KEY = 'nc_audio_cache_v2';
     var TTL_MS = 30 * 60 * 1000;   // longest life of a cached address
+    var LOSSY_HQ_MS = 2 * 60 * 1000; // a lossy answer in an HQ engine: short life only
     var MAX_ENTRIES = 100;         // bounded store: 100 entries, least-recently-used eviction
     var MIN_LEFT_MS = 5000;        // do not hand out an address about to expire
     var mem = null;
@@ -3916,6 +3917,9 @@ var NC_BRIDGES = (function () {
       if (answer.expiresInMs != null && isFinite(Number(answer.expiresInMs))) {
         life = Math.min(TTL_MS, Math.max(0, Number(answer.expiresInMs) - 4000));
       }
+      // In an HQ engine a lossy answer (AAC/MP3/Opus) is only a rescue for this moment: do not
+      // keep it 30 minutes, or a song that should play FLAC (e.g. Nalivy Neptune) replays lossy.
+      if (engineKey === 'hq' && String(answer.codec || '') !== 'flac') life = Math.min(life, LOSSY_HQ_MS);
       if (life <= MIN_LEFT_MS) return;
       var rows = prune(now), copy = {};
       Object.keys(answer).forEach(function (p) { if (p !== 'expiresInMs') copy[p] = answer[p]; });
@@ -4441,10 +4445,14 @@ var NC_BRIDGES = (function () {
       laneTimes.push(lane + ':' + (Date.now() - laneStart));
       if (!answer) {
         NC_DIAG.lane(lane, false, Date.now() - laneStart, '');
-        // Only a lane that used its full cap is marked down; a slice cut by the HQ window
-        // or by a reserve is not a real failure (it must not shrink the lane cap either).
-        if (slice >= cap - 400 || !hqLane) NC_ADAPT.observe(lane, Date.now() - laneStart, false);
-        if (slice >= cap - 400) NC_LANE_RANK.failed(lane, (Date.now() - laneStart) >= 4000);
+        // Only a lane that really used its full cap is marked down; a fast miss (catalogue
+        // miss, artist not in the catalog) or a slice cut by the HQ window or by a reserve
+        // is not a real failure. Measuring the real time keeps the HQ lanes in front: before,
+        // the allotted slice was compared with the cap, so every fast miss (Neptune 1 ms,
+        // NetEase 2 s) rested the lane and after one song all HQ lanes fell behind lossy.
+        var used = Date.now() - laneStart;
+        if (used >= cap - 400 || !hqLane) NC_ADAPT.observe(lane, used, false);
+        if (used >= cap - 400) NC_LANE_RANK.failed(lane, used >= 4000);
         continue;
       }
       NC_ADAPT.observe(lane, Date.now() - laneStart, true);
