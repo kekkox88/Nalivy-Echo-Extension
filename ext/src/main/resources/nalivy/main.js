@@ -717,7 +717,7 @@ var NETEASE_FAST = (function () {
       myspoti.http&&typeof myspoti.http.get==='function'&&!sharedEvidence('netease_direct_hold_v1',routeHash(),Date.now()));
   }
   function neteaseDirectFlac(track,match,deadline,boundedRequest){
-    if(!neteaseDirectAllowed(track)||!match||deadline-Date.now()<2800)return null;
+    if(!neteaseDirectAllowed(track)||!match||deadline-Date.now()<2000)return null;
     var id=String(match.id||'');
     if(!/^\d{1,16}$/.test(id))return null;
     var origin='https://netease-cloud-music-wheat.vercel.app',o={},data=boundedRequest(origin+'/song/detail?ids='+encodeURIComponent(id),850,o);
@@ -990,7 +990,7 @@ var NETEASE_FAST = (function () {
           format:actualCodec.toUpperCase(),bits:bits,rate:rate,kbps:kbps,
           codecEvidence:codecEvidence.source}};
     }
-    if(!compressedOnly&&!forDownload&&matches.length&&neteaseDirectAllowed(track)&&deadline-Date.now()>=2800){
+    if(!compressedOnly&&!forDownload&&matches.length&&neteaseDirectAllowed(track)&&deadline-Date.now()>=2000){
       var direct=neteaseDirectFlac(track,matches[0],deadline,boundedRequest);if(direct)return direct;
     }
     return null;
@@ -2993,7 +2993,12 @@ var NC_BRIDGES = (function () {
     // Three matched candidates are enough: every extra one costs the time of a stream call.
     for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
       for (var i = 0; i < cfg.tiers.length && deadline - Date.now() > 900; i++) {
-        var stream = httpJson(cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({ quality: cfg.tiers[i] }), deadline, null, 7000);
+        var streamUrl = cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({ quality: cfg.tiers[i] });
+        var stream = httpJson(streamUrl, deadline, null, 7000);
+        // Single retry on timeout (network blip): one short attempt before giving up.
+        if (!stream.data && stream.status === 0 && deadline - Date.now() > 2500) {
+          stream = httpJson(streamUrl, deadline, null, 2000);
+        }
         if (stream.status === 429) { coolDown(key, coolAfter(429, stream)); return null; }
         if (qobuzOutage(stream.status)) { coolDown(key, 45000); return null; }
         if (!stream.data) continue;
@@ -3679,8 +3684,17 @@ var NC_BRIDGES = (function () {
   var FALLBACK_HINT = { eco_jio: 'jiosaavn', eco_netease: 'netease-lossy' };
   function neteaseResolve(track, compressedOnly, deadline, forDownload, saveData) {
     if (!settingOn('enable_netease', true)) return null;
+    var _nmissKey = 'netease_miss_v1';
+    var _ntrackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0) + '|' + (compressedOnly ? 'c' : 'h')).toLowerCase();
+    if (!(track && track._nalivyRefresh === true)) {
+      try { var _nmm = myspoti.storage.get(_nmissKey) || {}; if (Number(_nmm[_ntrackId]) > Date.now()) return null; } catch (ignored) {}
+    }
     try {
-      return NETEASE_FAST.resolve(track, !!forDownload, !!compressedOnly, !!saveData, deadline);
+      var _nres = NETEASE_FAST.resolve(track, !!forDownload, !!compressedOnly, !!saveData, deadline);
+      if (!_nres) {
+        try { var _nmm2 = myspoti.storage.get(_nmissKey) || {}; _nmm2[_ntrackId] = Date.now() + 60000; myspoti.storage.set(_nmissKey, _nmm2); } catch (ignored) {}
+      }
+      return _nres;
     } catch (e) { logLine('netease: ' + String(e).slice(0, 90)); return null; }
   }
   function jioResolve(track, deadline) {
@@ -3858,9 +3872,11 @@ var NC_BRIDGES = (function () {
     }
     // HQ modes give the FLAC/Hi-Res lanes a bounded window; lossy lanes run after it.
     var windowEnd = engine.hqWindow > 0 ? Math.min(deadline, start + engine.hqWindow) : deadline;
+    var lanesTried = 0;
     for (var i = 0; i < order.length; i++) {
       if (deadline - Date.now() < 1100) break;
       var lane = order[i];
+      lanesTried++;
       var limit = NC_ENGINES.isHqLane(lane) ? windowEnd : deadline;
       var cap = NC_ENGINES.laneCap(lane, engine);
       var till = Math.min(limit, Date.now() + cap);
@@ -3894,7 +3910,7 @@ var NC_BRIDGES = (function () {
       NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' lane=' + lane + ' ahead=' + ahead + ' codec=' + (answer.codec || '?') + ' ms=' + (Date.now() - start));
       return answer;
     }
-    NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' result=miss ahead=' + ahead + ' ms=' + (Date.now() - start));
+    NC_DEV_WRITE('[NC-ENGINE] ' + engine.key + ' result=miss ahead=' + ahead + ' tried=' + lanesTried + ' lanes=' + order.join(',') + ' ms=' + (Date.now() - start));
     return null;
   });
 
