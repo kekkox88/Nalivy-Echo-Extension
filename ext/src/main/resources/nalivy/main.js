@@ -3965,7 +3965,7 @@ var NC_BRIDGES = (function () {
   function neteaseResolve(track, compressedOnly, deadline, forDownload, saveData) {
     if (!settingOn('enable_netease', true)) return null;
     var _nmissKey = 'netease_miss_v1';
-    var _ntrackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0) + '|' + (compressedOnly ? 'c' : 'h')).toLowerCase();
+    var _ntrackId = (norm(track.title) + '|' + norm(track.artist || track.artists) + '|' + Number(track.durationMs || 0) + '|' + (compressedOnly ? 'c' : 'h')).toLowerCase();
     if (!(track && track._nalivyRefresh === true)) {
       try { var _nmm = myspoti.storage.get(_nmissKey) || {}; if (Number(_nmm[_ntrackId]) > Date.now()) return null; } catch (ignored) {}
     }
