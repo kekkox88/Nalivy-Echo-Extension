@@ -90,7 +90,7 @@ class UnifiedCoreTest {
 
     @Test
     fun webTokenParsesOnlyUserTokens() {
-        val client = SpotifyClient(cookie = { "sp_dc=abc" })
+        val client = SpotifyClient()
         val token = client.parseWebToken("{\"accessToken\":\"BQ1\",\"accessTokenExpirationTimestampMs\":2000000000000,\"clientId\":\"65b7\",\"isAnonymous\":false}")
         assertNotNull(token)
         assertEquals("BQ1", token!!.access)
@@ -99,19 +99,6 @@ class UnifiedCoreTest {
         assertNull(client.parseWebToken("{\"accessToken\":\"ANON\",\"isAnonymous\":true}"))
         assertNull(client.parseWebToken("{\"error\":\"blocked\"}"))
         assertNull(client.parseWebToken(null))
-    }
-
-    @Test
-    fun tokenPayloadIsSavedAndAnonymousIsRejected() {
-        var saved: String? = "old"
-        val client = SpotifyClient(cookie = { "sp_dc=abc" }, storedToken = { saved }, saveToken = { saved = it })
-        val payload = "{\"accessToken\":\"BQ2\",\"accessTokenExpirationTimestampMs\":2000000000000,\"clientId\":\"c\",\"isAnonymous\":false}"
-        assertTrue(client.acceptToken(payload))
-        assertEquals(payload, saved)
-        assertFalse(client.acceptToken("{\"accessToken\":\"ANON\",\"isAnonymous\":true}"))
-        assertEquals(payload, saved)
-        client.reset()
-        assertNull(saved)
     }
 
     @Test
@@ -141,7 +128,7 @@ class UnifiedCoreTest {
 
     @Test
     fun publicEmbedTokenParsesAnonymousSessionAndPage() {
-        val client = SpotifyClient(cookie = { null })
+        val client = SpotifyClient()
         val token = client.parsePublicToken("{\"accessToken\":\"PUB\",\"accessTokenExpirationTimestampMs\":2000000000000,\"isAnonymous\":true}")
         assertNotNull(token)
         assertEquals("PUB", token!!.access)

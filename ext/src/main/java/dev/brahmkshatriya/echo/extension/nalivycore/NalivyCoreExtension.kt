@@ -7,12 +7,12 @@ import dev.brahmkshatriya.echo.common.clients.FollowClient
 import dev.brahmkshatriya.echo.common.clients.HomeFeedClient
 import dev.brahmkshatriya.echo.common.clients.LibraryFeedClient
 import dev.brahmkshatriya.echo.common.clients.LoginClient
+import dev.brahmkshatriya.echo.common.clients.PlaylistClient
 import dev.brahmkshatriya.echo.common.clients.PlaylistEditClient
 import dev.brahmkshatriya.echo.common.clients.SearchFeedClient
 import dev.brahmkshatriya.echo.common.clients.TrackClient
 import dev.brahmkshatriya.echo.common.helpers.ClientException
 import dev.brahmkshatriya.echo.common.helpers.WebViewClient
-import dev.brahmkshatriya.echo.common.helpers.WebViewRequest
 import dev.brahmkshatriya.echo.common.models.Album
 import dev.brahmkshatriya.echo.common.models.Artist
 import dev.brahmkshatriya.echo.common.models.EchoMediaItem
@@ -21,14 +21,12 @@ import dev.brahmkshatriya.echo.common.models.Feed.Companion.toFeed
 import dev.brahmkshatriya.echo.common.models.Feed.Companion.toFeedData
 import dev.brahmkshatriya.echo.common.models.ImageHolder.Companion.toImageHolder
 import dev.brahmkshatriya.echo.common.models.NetworkConnection
-import dev.brahmkshatriya.echo.common.models.NetworkRequest
 import dev.brahmkshatriya.echo.common.models.NetworkRequest.Companion.toGetRequest
 import dev.brahmkshatriya.echo.common.models.Playlist
 import dev.brahmkshatriya.echo.common.models.Shelf
 import dev.brahmkshatriya.echo.common.models.Streamable
 import dev.brahmkshatriya.echo.common.models.Streamable.Media.Companion.toMedia
 import dev.brahmkshatriya.echo.common.models.Track
-import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.common.providers.GlobalSettingsProvider
 import dev.brahmkshatriya.echo.common.providers.NetworkConnectionProvider
 import dev.brahmkshatriya.echo.common.providers.WebViewClientProvider
@@ -75,7 +73,7 @@ import java.util.logging.Logger
  * query, which also keeps Combine working when Nalivy Core is used as a stream extension.
  */
 class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, LibraryFeedClient,
-    PlaylistEditClient, AlbumClient, ArtistClient, TrackClient, FollowClient, LoginClient.WebView,
+    PlaylistClient, AlbumClient, ArtistClient, TrackClient, FollowClient,
     GlobalSettingsProvider, NetworkConnectionProvider, WebViewClientProvider {
 
     private val json = Json
@@ -88,15 +86,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
 
     private var webViewClient: WebViewClient? = null
 
-    private val spotify = SpotifyClient(
-        cookie = {
-            settings?.getString("sp_cookie")?.takeIf { it.isNotBlank() }
-                ?: settings?.getString("sp_dc")?.takeIf { it.isNotBlank() }?.let { "sp_dc=$it" }
-        },
-        storedToken = { settings?.getString("sp_token") },
-        saveToken = { settings?.putString("sp_token", it) },
-        mint = { mintSpotifyToken() }
-    )
+    private val spotify = SpotifyClient()
     // Bounded LRU of shows seen in this session (show id -> Show). Touched from IO threads.
     private val shows = object : LinkedHashMap<String, Show>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Show>?): Boolean = size > 200
@@ -237,67 +227,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
 
     private suspend fun metas(): SpotifyClient? = if (spotifyMetadata()) spotify else null
 
-    /**
-     * Mints a Spotify Web Player token in Echo's hidden WebView, using the stored sp_dc cookie.
-     * Spotify blocks get_access_token (403); the Web Player page itself requests /api/token.
-     */
-    private suspend fun mintSpotifyToken(): String? {
-        val dc = settings?.getString("sp_dc")?.trim().orEmpty()
-        if (dc.isBlank()) return null
-        val client = webViewClient ?: return null
-        // The whole login cookie (not only sp_dc) is sent to the Web Player page,
-        // the same way the Spotify Echo extension keeps its session.
-        val full = settings?.getString("sp_cookie")?.trim().orEmpty()
-        val header = if (full.contains("sp_dc=")) full else "sp_dc=$dc"
-        return runCatching {
-            withTimeoutOrNull(12_000L) {
-                client.await(false, "Spotify metadata", SpotifyTokenRequest(dc, header)).getOrNull()
-            }
-        }.getOrNull()?.takeIf { it.contains("accessToken") }
-    }
 
-    // ── LoginClient.WebView (Spotify) ─────────────────────────────────────────────
+    // Login removed: Spotify metadata is read-only (public token). Combine gets Spotify metadata
+    // from the dedicated Spotify extension; Nalivy Core is used here as an audio stream source.
 
-    override val webViewRequest = object : WebViewRequest.Cookie<List<User>> {
-        // Standard Spotify login page (no allow_password=1): Spotify shows the e-mail code
-        // (OTP) step it now prefers, as well as the password step.
-        override val initialUrl: NetworkRequest =
-            "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F".toGetRequest(
-                mapOf("User-Agent" to SpotifyTokenRequest.USER_AGENT)
-            )
-        override val stopUrlRegex =
-            Regex("""https://(?:open\.spotify\.com/.*|accounts\.spotify\.com/(?:[a-z]{2}/)?status.*)""")
-        override val maxTimeout = 600_000L
-        override val dontCache = true
-
-        override suspend fun onStop(url: NetworkRequest, cookie: String): List<User> {
-            if (!CoreFilters.isSpotifyLoginStop(url.url)) return emptyList()
-            val dc = CoreFilters.cookieValue(cookie, "sp_dc")
-                ?: throw IllegalStateException("Spotify login did not return a session cookie (sp_dc)")
-            spotify.reset()
-            // Keep the whole cookie string for the token WebView, and sp_dc for the account key.
-            settings?.putString("sp_cookie", cookie.trim())
-            settings?.putString("sp_dc", dc)
-            val id = "spotify:" + sha1(dc).take(16)
-            settings?.putString("sp_user", id)
-            return listOf(User(id = id, name = "Spotify", subtitle = "Account Spotify"))
-        }
-    }
-
-    override fun setLoginUser(user: User?) {
-        if (user == null) {
-            spotify.reset()
-            settings?.putString("sp_cookie", null)
-            settings?.putString("sp_dc", null)
-            settings?.putString("sp_user", null)
-        }
-    }
-
-    override suspend fun getCurrentUser(): User? {
-        val id = settings?.getString("sp_user")?.takeIf { it.isNotBlank() } ?: return null
-        if (settings?.getString("sp_dc").isNullOrBlank()) return null
-        return User(id = id, name = "Spotify", subtitle = "Account Spotify")
-    }
 
     // ── Podcasts: storage and mapping ─────────────────────────────────────────────
 
@@ -633,50 +566,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         Feed(emptyList()) { shelves.toFeedData() }
     }
 
-    // ── PlaylistEditClient: Spotify playlist edits (email-code login token) ────────
-
-    private suspend fun spotifyForEdit(): SpotifyClient = metas()
-        ?: throw ClientException.NotSupported("Nalivy Core: Spotify metadata is off")
-
-    override suspend fun listEditablePlaylists(track: Track?): List<Pair<Playlist, Boolean>> =
-        withContext(Dispatchers.IO) {
-            runCatching { spotifyForEdit().listEditablePlaylists(track) }.getOrDefault(emptyList())
-        }
-
-    override suspend fun createPlaylist(title: String, description: String?): Playlist =
-        withContext(Dispatchers.IO) { spotifyForEdit().createPlaylist(title, description) }
-
-    override suspend fun deletePlaylist(playlist: Playlist) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().deletePlaylist(playlist)
-    }
-
-    override suspend fun editPlaylistMetadata(playlist: Playlist, title: String, description: String?) =
-        withContext(Dispatchers.IO) {
-            if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-            spotifyForEdit().editPlaylistMetadata(playlist, title, description)
-        }
-
-    override suspend fun addTracksToPlaylist(
-        playlist: Playlist, tracks: List<Track>, index: Int, new: List<Track>
-    ) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().addTracksToPlaylist(playlist, index, new)
-    }
-
-    override suspend fun removeTracksFromPlaylist(
-        playlist: Playlist, tracks: List<Track>, indexes: List<Int>
-    ) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().removeTracksFromPlaylist(playlist, tracks, indexes)
-    }
-
-    override suspend fun moveTrackInPlaylist(
-        playlist: Playlist, tracks: List<Track>, fromIndex: Int, toIndex: Int
-    ) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().moveTrackInPlaylist(playlist, fromIndex, toIndex)
-    }
+    // Playlist edits removed: no internal Spotify login. Combine uses the Spotify extension for edits.
 
     // ── FollowClient: podcast shows only (Spotify items are not followable here) ──
 
