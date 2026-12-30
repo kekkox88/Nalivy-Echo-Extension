@@ -30,7 +30,8 @@ function norm(x) {
 }
 
 // Romanizzazione per il matching cross-script: pinyin (6722 hanzi comuni semplificati/tradizionali,
-// dati Unihan kMandarin), traslitterazione cirillica (russo/ucraino/serbo/bulgaro) e kana->romaji.
+// dati Unihan kMandarin), traslitterazione cirillica (russo/ucraino/serbo/bulgaro), kana->romaji
+// e hangul->Revised Romanization.
 // Usata da NALIVY_CORE_MATCH (Deezer/Tido/NetEase/JioSaavn) e dal matching YTM (crossScript/score).
 var NC_TRANSLIT = (function () {
   var PY_SYL = 'a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo da dai dan dang dao de deng di dian diao die ding diu dong dou du duan dui dun duo e en er fa fan fang fei fen feng fou fu ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo ha hai han hang hao he hei hen heng hong hou hu hua huai huan huang hui hun huo ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu long lou lu luan lue lun luo ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu na nai nan nang nao ne nei nen neng ng ni nian niang niao nie nin ning niu nong nou nu nuan nue nuo o ou pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun ran rang rao re ren reng ri rong rou ru ruan rui run ruo sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo ta tai tan tang tao te teng ti tian tiao tie ting tong tou tu tuan tui tun tuo wa wai wan wang wei wen weng wo wu xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo'.split(' ');
@@ -66,6 +67,49 @@ var NC_TRANSLIT = (function () {
     'うぁ':'wa','うぃ':'wi','うぇ':'we','うぉ':'wo','ヴぁ':'va','ヴぃ':'vi','ヴ':'vu','ヴぇ':'ve','ヴぉ':'vo',
     'っ':'', 'ー':'','。':'','、':'','・':''
   };
+  // Hangul -> Revised Romanization (syllables U+AC00..U+D7A3). Basic rules plus the
+  // common vowel liaison (final moves to a following silent ㅇ) and nasal/liquid assimilation.
+  var H_INIT = ['g','kk','n','d','tt','r','m','b','pp','s','ss','','j','jj','ch','k','t','p','h'];
+  var H_MED = ['a','ae','ya','yae','eo','e','yeo','ye','o','wa','wae','oe','yo','u','wo','we','wi','yu','eu','ui','i'];
+  var H_FIN = ['','k','k','k','n','n','n','t','l','k','m','l','l','l','p','l','m','p','p','t','t','ng','t','t','k','t','p','t'];
+  // Final consonant as the onset of the next syllable (final + silent ㅇ).
+  var H_ONSET = ['','g','kk','ks','n','nj','n','d','r','lg','lm','lb','ls','lt','lp','r','m','b','bs','s','ss','ng','j','ch','k','t','p',''];
+  function hangulAt(s, i) {
+    var out = '', override = null;
+    while (i < s.length) {
+      var code = s.charCodeAt(i);
+      if (code < 0xac00 || code > 0xd7a3) break;
+      code -= 0xac00;
+      var cho = Math.floor(code / 588), jung = Math.floor((code % 588) / 28), jong = code % 28;
+      out += (override !== null ? override : H_INIT[cho]) + H_MED[jung];
+      override = null;
+      if (jong) {
+        var next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+        var ncho = (next >= 0xac00 && next <= 0xd7a3) ? Math.floor((next - 0xac00) / 588) : -1;
+        if (ncho === 11) {
+          out += H_ONSET[jong];
+        } else if (ncho < 0) {
+          out += H_FIN[jong];
+        } else {
+          var f = H_FIN[jong], n = H_INIT[ncho];
+          if (f === 'k' || f === 't' || f === 'p') {
+            if (n === 'n' || n === 'm') f = f === 'k' ? 'ng' : f === 'p' ? 'm' : 'n';
+            else if (n === 'r') { if (f === 'k') { f = 'ng'; n = 'n'; } else if (f === 'p') { f = 'm'; n = 'n'; } else n = 'l'; }
+          } else if (f === 'ng' || f === 'm') {
+            if (n === 'r') n = 'n';
+          } else if (f === 'n') {
+            if (n === 'r') { f = 'l'; n = 'l'; }
+          } else if (f === 'l') {
+            if (n === 'n' || n === 'r') n = 'l';
+          }
+          out += f;
+          override = n;
+        }
+      }
+      i++;
+    }
+    return { out: out, last: i - 1 };
+  }
   function romanize(value) {
     var s = String(value == null ? '' : value);
     try { if (typeof s.normalize === 'function') s = s.normalize('NFKC'); } catch (ignored) {}
@@ -77,6 +121,9 @@ var NC_TRANSLIT = (function () {
       if (KANA[two] !== undefined) { out += KANA[two]; i++; continue; }
       if (KANA[c] !== undefined) { out += KANA[c]; continue; }
       if (CYR[c] !== undefined) { out += CYR[c]; continue; }
+      if (c >= '\uac00' && c <= '\ud7a3') {
+        var h = hangulAt(s, i); out += h.out; i = h.last; continue;
+      }
       if (c >= '\u4e00' && c <= '\u9fff') {
         if (!py) py = pinyin();
         if (py[c] !== undefined) { out += py[c]; continue; }
@@ -98,7 +145,7 @@ var NC_TRANSLIT = (function () {
     }
     return out;
   }
-  var NATIVE_ROMAN = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0400-\u04ff]/;
+  var NATIVE_ROMAN = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/;
   function hasNative(value) { return NATIVE_ROMAN.test(String(value == null ? '' : value)); }
   return { romanize: romanize, hasNative: hasNative };
 })();
@@ -1095,7 +1142,8 @@ var NALIVY_CORE_MATCH = (function () {
     // キリル字の ё/й は NFD で分解すると е/и になり、ローマ字化 (yo/y) と合わなくなる。
     try {
       t = t.replace(/\u0451/g, '\u0001').replace(/\u0439/g, '\u0002');
-      t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      // NFD a blocchi separati: le sillabe hangul restano composte (il NFD le spezzerebbe in jamo).
+      t = t.replace(/[^\uac00-\ud7af]+/g, function (run) { return run.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); });
       t = t.replace(/\u0001/g, '\u0451').replace(/\u0002/g, '\u0439');
     } catch (ignored) {}
     return t;
