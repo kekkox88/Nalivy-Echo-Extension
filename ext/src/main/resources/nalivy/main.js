@@ -3090,6 +3090,31 @@ var NC_BRIDGES = (function () {
     try { return Number(myspoti.storage.get('nc_gd_hold_v1') || 0) > Date.now(); } catch (ignored) { return false; }
   }
   function coolDown(key, ms) { loadCool(); cool[key] = Date.now() + (ms || 60000); saveCool(); }
+  // 60 s miss maps (deezer_miss_v1, tido_miss_v1, netease_miss_v1): expired keys are pruned
+  // and the newest NC_MISS_MAX keys are kept, so the shared 512 KB storage never fills up.
+  var NC_MISS_MAX = 64;
+  function missActive(key, id) {
+    try {
+      var m = myspoti.storage.get(key) || {};
+      return Number(m[id]) > Date.now();
+    } catch (ignored) { return false; }
+  }
+  function missMark(key, id) {
+    try {
+      var now = Date.now(), m = myspoti.storage.get(key) || {}, out = {}, ids = [];
+      Object.keys(m).forEach(function (k) {
+        if (Number(m[k]) > now) { out[k] = Number(m[k]); ids.push(k); }
+      });
+      var had = Object.prototype.hasOwnProperty.call(out, id);
+      out[id] = now + 60000;
+      if (!had) ids.push(id);
+      if (ids.length > NC_MISS_MAX) {
+        ids.sort(function (a, b) { return out[a] - out[b]; });
+        while (ids.length > NC_MISS_MAX) delete out[ids.shift()];
+      }
+      myspoti.storage.set(key, out);
+    } catch (ignored) {}
+  }
   function coolAfter(status, response, fallbackMs) {
     if (status === 429) {
       var after = neteaseRetryAfter(response);
@@ -3307,7 +3332,7 @@ var NC_BRIDGES = (function () {
     var _dmissKey = 'deezer_miss_v1';
     var _dtrackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0)).toLowerCase();
     if (!(track && track._nalivyRefresh === true)) {
-      try { var _dmm = myspoti.storage.get(_dmissKey) || {}; if (Number(_dmm[_dtrackId]) > Date.now()) return null; } catch (ignored) {}
+      if (missActive(_dmissKey, _dtrackId)) return null;
     }
     var dzStart = Date.now();
     var q = queryOf(track);
@@ -3358,7 +3383,7 @@ var NC_BRIDGES = (function () {
         }
       }
     }
-    try { var _dmm2 = myspoti.storage.get(_dmissKey) || {}; _dmm2[_dtrackId] = Date.now() + 60000; myspoti.storage.set(_dmissKey, _dmm2); } catch (ignored) {}
+    missMark(_dmissKey, _dtrackId);
     try { myspoti.log('[NC-DEEZER] result=miss ms=' + (Date.now() - dzStart)); } catch (ignored) {}
     return null;
   }
@@ -3802,7 +3827,7 @@ var NC_BRIDGES = (function () {
     var _tmissKey = 'tido_miss_v1';
     var _ttrackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0)).toLowerCase();
     if (!(track && track._nalivyRefresh === true)) {
-      try { var _tmm = myspoti.storage.get(_tmissKey) || {}; if (Number(_tmm[_ttrackId]) > Date.now()) return null; } catch (ignored) {}
+      if (missActive(_tmissKey, _ttrackId)) return null;
     }
     var tidoStart = Date.now();
     // 1) Tido manifest endpoint, when it is not cooling down.
@@ -3862,7 +3887,7 @@ var NC_BRIDGES = (function () {
       var gd = fallbackGd(track, deadline, prefetched ? prefetched.gd : undefined);
       if (gd) { try { myspoti.log('[NC-TIDO] result=found via=gdstudio ms=' + (Date.now() - tidoStart)); } catch (ignored) {} return gd; }
     }
-    try { var _tmm2 = myspoti.storage.get(_tmissKey) || {}; _tmm2[_ttrackId] = Date.now() + 60000; myspoti.storage.set(_tmissKey, _tmm2); } catch (ignored) {}
+    missMark(_tmissKey, _ttrackId);
     
     try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + (cooled(key) ? ' host-outage' : '')); } catch (ignored) {}
     return null;
@@ -4665,12 +4690,12 @@ var NC_BRIDGES = (function () {
     var _nmissKey = 'netease_miss_v1';
     var _ntrackId = (norm(track.title) + '|' + norm(track.artist || track.artists) + '|' + Number(track.durationMs || 0) + '|' + (compressedOnly ? 'c' : 'h')).toLowerCase();
     if (!(track && track._nalivyRefresh === true)) {
-      try { var _nmm = myspoti.storage.get(_nmissKey) || {}; if (Number(_nmm[_ntrackId]) > Date.now()) return null; } catch (ignored) {}
+      if (missActive(_nmissKey, _ntrackId)) return null;
     }
     try {
       var _nres = NETEASE_FAST.resolve(track, !!forDownload, !!compressedOnly, !!saveData, deadline);
       if (!_nres) {
-        try { var _nmm2 = myspoti.storage.get(_nmissKey) || {}; _nmm2[_ntrackId] = Date.now() + 60000; myspoti.storage.set(_nmissKey, _nmm2); } catch (ignored) {}
+        missMark(_nmissKey, _ntrackId);
       }
       return _nres;
     } catch (e) { logLine('netease: ' + String(e).slice(0, 90)); return null; }

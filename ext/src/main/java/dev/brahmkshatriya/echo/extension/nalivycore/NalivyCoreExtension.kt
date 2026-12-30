@@ -7,7 +7,7 @@ import dev.brahmkshatriya.echo.common.clients.FollowClient
 import dev.brahmkshatriya.echo.common.clients.HomeFeedClient
 import dev.brahmkshatriya.echo.common.clients.LibraryFeedClient
 import dev.brahmkshatriya.echo.common.clients.LoginClient
-import dev.brahmkshatriya.echo.common.clients.PlaylistClient
+import dev.brahmkshatriya.echo.common.clients.PlaylistEditClient
 import dev.brahmkshatriya.echo.common.clients.SearchFeedClient
 import dev.brahmkshatriya.echo.common.clients.TrackClient
 import dev.brahmkshatriya.echo.common.helpers.ClientException
@@ -75,7 +75,7 @@ import java.util.logging.Logger
  * query, which also keeps Combine working when Nalivy Core is used as a stream extension.
  */
 class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, LibraryFeedClient,
-    PlaylistClient, AlbumClient, ArtistClient, TrackClient, FollowClient, LoginClient.WebView,
+    PlaylistEditClient, AlbumClient, ArtistClient, TrackClient, FollowClient, LoginClient.WebView,
     GlobalSettingsProvider, NetworkConnectionProvider, WebViewClientProvider {
 
     private val json = Json
@@ -97,7 +97,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         saveToken = { settings?.putString("sp_token", it) },
         mint = { mintSpotifyToken() }
     )
-    private val shows = LinkedHashMap<String, Show>()
+    // Bounded LRU of shows seen in this session (show id -> Show). Touched from IO threads.
+    private val shows = object : LinkedHashMap<String, Show>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Show>?): Boolean = size > 200
+    }
 
     override fun setNetworkConnection(networkConnection: NetworkConnection) {
         this.networkConnection = networkConnection
@@ -110,6 +113,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     // Bounded LRU of confirmed candidate durations (title|artist -> ms).
     private val durationCache = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 64
+    }
+    // Negative cache of candidate duration misses (title|artist -> until, 60 s), bounded.
+    private val durationMiss = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 128
     }
 
     private val host = object : NalivyJsHost.Host {
@@ -252,8 +259,12 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     // ── LoginClient.WebView (Spotify) ─────────────────────────────────────────────
 
     override val webViewRequest = object : WebViewRequest.Cookie<List<User>> {
+        // Standard Spotify login page (no allow_password=1): Spotify shows the e-mail code
+        // (OTP) step it now prefers, as well as the password step.
         override val initialUrl: NetworkRequest =
-            "https://accounts.spotify.com/it/login?allow_password=1".toGetRequest()
+            "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F".toGetRequest(
+                mapOf("User-Agent" to SpotifyTokenRequest.USER_AGENT)
+            )
         override val stopUrlRegex =
             Regex("""https://(?:open\.spotify\.com/.*|accounts\.spotify\.com/(?:[a-z]{2}/)?status.*)""")
         override val maxTimeout = 600_000L
@@ -322,7 +333,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     }
 
     private fun showPlaylist(show: Show): Playlist {
-        shows[RssFeed.showId(show.feedUrl)] = show
+        synchronized(shows) { shows[RssFeed.showId(show.feedUrl)] = show }
         return Playlist(
             id = RssFeed.showId(show.feedUrl),
             title = show.title,
@@ -345,9 +356,9 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     }
 
     private fun showOf(playlist: Playlist): Show {
-        shows[playlist.id]?.let { return it }
+        synchronized(shows) { shows[playlist.id] }?.let { return it }
         RssFeed.showFromPlaylistId(playlist.id, playlist.extras)?.let {
-            shows[playlist.id] = it
+            synchronized(shows) { shows[playlist.id] = it }
             return it
         }
         throw IllegalStateException("Nalivy Core: show feed not found. Search the show again.")
@@ -520,6 +531,19 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         synchronized(durationCache) { durationCache[durationKey(title, artist)] = ms }
     }
 
+    private fun recentDurationMiss(title: String, artist: String): Boolean {
+        if (title.isBlank() || artist.isBlank()) return false
+        synchronized(durationMiss) {
+            val until = durationMiss[durationKey(title, artist)] ?: return false
+            return until > System.currentTimeMillis()
+        }
+    }
+
+    private fun rememberDurationMiss(title: String, artist: String) {
+        if (title.isBlank() || artist.isBlank()) return
+        synchronized(durationMiss) { durationMiss[durationKey(title, artist)] = System.currentTimeMillis() + 60_000L }
+    }
+
     /**
      * One YouTube Music search for the whole query. main.js matches each hit (title and
      * artist, strict) against the candidate splits and answers the length in milliseconds.
@@ -531,7 +555,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         for ((i, pair) in pairs.withIndex()) {
             val known = cachedDuration(pair.first, pair.second)
             if (known != null && known > 0) out[i] = known
-            else if (pair.first.isNotBlank() && pair.second.isNotBlank()) missing.add(i)
+            else if (pair.first.isNotBlank() && pair.second.isNotBlank() && !recentDurationMiss(pair.first, pair.second)) missing.add(i)
         }
         if (missing.isEmpty()) return out.toList()
         val asked = JsonArray(missing.map { i ->
@@ -551,6 +575,8 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             if (ms > 0) {
                 out[i] = ms
                 rememberDuration(pairs[i].first, pairs[i].second, ms)
+            } else {
+                rememberDurationMiss(pairs[i].first, pairs[i].second)
             }
         }
         return out.toList()
@@ -607,6 +633,51 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         Feed(emptyList()) { shelves.toFeedData() }
     }
 
+    // ── PlaylistEditClient: Spotify playlist edits (email-code login token) ────────
+
+    private suspend fun spotifyForEdit(): SpotifyClient = metas()
+        ?: throw ClientException.NotSupported("Nalivy Core: Spotify metadata is off")
+
+    override suspend fun listEditablePlaylists(track: Track?): List<Pair<Playlist, Boolean>> =
+        withContext(Dispatchers.IO) {
+            runCatching { spotifyForEdit().listEditablePlaylists(track) }.getOrDefault(emptyList())
+        }
+
+    override suspend fun createPlaylist(title: String, description: String?): Playlist =
+        withContext(Dispatchers.IO) { spotifyForEdit().createPlaylist(title, description) }
+
+    override suspend fun deletePlaylist(playlist: Playlist) = withContext(Dispatchers.IO) {
+        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
+        spotifyForEdit().deletePlaylist(playlist)
+    }
+
+    override suspend fun editPlaylistMetadata(playlist: Playlist, title: String, description: String?) =
+        withContext(Dispatchers.IO) {
+            if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
+            spotifyForEdit().editPlaylistMetadata(playlist, title, description)
+        }
+
+    override suspend fun addTracksToPlaylist(
+        playlist: Playlist, tracks: List<Track>, index: Int, new: List<Track>
+    ) = withContext(Dispatchers.IO) {
+        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
+        spotifyForEdit().addTracksToPlaylist(playlist, index, new)
+    }
+
+    override suspend fun removeTracksFromPlaylist(
+        playlist: Playlist, tracks: List<Track>, indexes: List<Int>
+    ) = withContext(Dispatchers.IO) {
+        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
+        spotifyForEdit().removeTracksFromPlaylist(playlist, tracks, indexes)
+    }
+
+    override suspend fun moveTrackInPlaylist(
+        playlist: Playlist, tracks: List<Track>, fromIndex: Int, toIndex: Int
+    ) = withContext(Dispatchers.IO) {
+        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
+        spotifyForEdit().moveTrackInPlaylist(playlist, fromIndex, toIndex)
+    }
+
     // ── FollowClient: podcast shows only (Spotify items are not followable here) ──
 
     override suspend fun isFollowing(item: EchoMediaItem): Boolean =
@@ -616,7 +687,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         if (item !is Playlist) return
         val current = followedShows().filterNot { RssFeed.showId(it.feedUrl) == item.id }.toMutableList()
         if (shouldFollow) {
-            val show = shows[item.id] ?: RssFeed.showFromPlaylistId(item.id, item.extras) ?: Show(
+            val show = synchronized(shows) { shows[item.id] } ?: RssFeed.showFromPlaylistId(item.id, item.extras) ?: Show(
                 feedUrl = item.extras["feed"].orEmpty(),
                 title = item.title,
                 author = item.authors.firstOrNull()?.name.orEmpty(),

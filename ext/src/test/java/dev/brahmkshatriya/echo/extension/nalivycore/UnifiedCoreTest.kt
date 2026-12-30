@@ -70,6 +70,7 @@ class UnifiedCoreTest {
         assertTrue(CoreFilters.isSpotifyLoginStop("https://accounts.spotify.com/it/status"))
         assertTrue(CoreFilters.isSpotifyLoginStop("https://accounts.spotify.com/status?flow_id=x"))
         assertFalse(CoreFilters.isSpotifyLoginStop("https://accounts.spotify.com/it/login?allow_password=1"))
+        assertFalse(CoreFilters.isSpotifyLoginStop("https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"))
         assertFalse(CoreFilters.isSpotifyLoginStop("https://open.spotify.com.evil.net/"))
         assertFalse(CoreFilters.isSpotifyLoginStop("http://open.spotify.com/"))
         assertFalse(CoreFilters.isSpotifyLoginStop("https://example.com/"))
@@ -224,6 +225,37 @@ class UnifiedCoreTest {
         assertEquals("spotify:artist:a1", artist!!.id)
         assertEquals("Artist", artist.name)
         assertEquals("1234 follower", artist.subtitle)
+    }
+
+    @Test
+    fun graphqlPlaylistReadsCurrentImagesShapeAndEditCapability() {
+        val playlist = SpotifyMapper.gqlPlaylist(obj("""
+            {"uri":"spotify:playlist:4WOZbkECRdV92Qntfh0tfw","name":"Mia lista","description":"<b>desc</b>",
+             "ownerV2":{"data":{"name":"Giacomo","uri":"spotify:user:giacomo"}},
+             "images":{"items":[{"sources":[{"height":640,"url":"https://mosaic.scdn.co/640/x"}]}]},
+             "content":{"totalCount":12},
+             "currentUserCapabilities":{"canEditItems":true,"canEditMetadata":false}}
+        """.trimIndent()))
+        assertNotNull(playlist)
+        assertTrue(playlist!!.isEditable)
+        assertEquals(12L, playlist.trackCount)
+        assertEquals("desc", playlist.description)
+        assertTrue(playlist.cover != null)
+        val readOnly = SpotifyMapper.gqlPlaylist(obj("""
+            {"uri":"spotify:playlist:abc","name":"Altrui","currentUserCapabilities":{"canEditItems":false}}
+        """.trimIndent()))
+        assertNotNull(readOnly)
+        assertFalse(readOnly!!.isEditable)
+    }
+
+    @Test
+    fun graphqlAlbumAcceptsAlbumTypeField() {
+        val album = SpotifyMapper.gqlAlbum(obj("""
+            {"uri":"spotify:album:al1","name":"EP Test","albumType":"SINGLE",
+             "artists":{"items":[{"uri":"spotify:artist:a1","profile":{"name":"Artist"}}]}}
+        """.trimIndent()))
+        assertNotNull(album)
+        assertEquals(Album.Type.Single, album!!.type)
     }
 
     @Test

@@ -12,9 +12,12 @@ import dev.brahmkshatriya.echo.common.helpers.WebViewRequest
 import dev.brahmkshatriya.echo.common.models.NetworkRequest
 import dev.brahmkshatriya.echo.common.models.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import dev.brahmkshatriya.echo.common.models.EchoMediaItem
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -34,10 +37,22 @@ import java.util.Locale
 private const val PUBLIC_EMBED_URL = "https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M"
 private const val PUBLIC_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 private const val GRAPHQL_URL = "https://api-partner.spotify.com/pathfinder/v2/query"
-private const val HASH_TRACK = "ae85b52abb74d20a4c331d4143d4772c95f34757bfa8c625474b912b9055b5c0"
-private const val HASH_ALBUM = "8f4cd5650f9d80349dbe68684057476d8bf27a5c51687b2b1686099ab5631589"
-private const val HASH_PLAYLIST = "19ff1327c29e99c208c86d7a9d8f1929cfdf3d3202a0ff4253c821f1901aa94d"
-private const val HASH_ARTIST = "4bc52527bb77a5f8bbb9afe491e9aa725698d29ab73bff58d49169ee29800167"
+// Hashes and operation names from the Nalivy Web Player snapshot (gql-ops.json, Oct 2026).
+// Checked live on 2026-12-30: all answers HTTP 200 with the public embed token.
+private const val HASH_TRACK = "a8ef9e9f02b836feb0da3003c31dbb30decc6f4b473ef89ca88c882386d668de"
+private const val HASH_ALBUM = "11c9cad9cb24c4f9e25ef9456f68621cfd6006a90f679e729c1d2f2fd70dfe16"
+private const val HASH_PLAYLIST = "21ea11a6ac75a5f3e01fd365d29c18e0a4a8b7dc09f89bbb5d73910190c6acaf"
+private const val HASH_ARTIST = "9f8134ef565e78621f1e1793555bd6633c5ac144ae0f89604ed3ae3f80b3c8e6"
+private const val HASH_SEARCH_TRACKS = "b02683192a98dde7966b5e6655a79eeb62713eab703eda9902c932818dd52751"
+private const val HASH_SEARCH_ARTISTS = "7bf95d754fdbe32c8b161fbbe54d1ae50974900df4dce4c8f1afcbcad153224d"
+private const val HASH_SEARCH_ALBUMS = "202cb3305e31e5a0767ba7925f28bd728cf8f8b0217e6da43909056071cd70e9"
+private const val HASH_SEARCH_PLAYLISTS = "d520014e748f9ea44f7707d8df1819867ac1205e8b7f3e28f22fe5fc858921b1"
+private const val HASH_HOME = "5fb7da7a03ee2776c0670856609cb85a189a3cecc36cc160b91cde79063b9cf1"
+private const val HASH_PROFILE = "08ffb4730af3746e04a8301396f20875dbbce10c75243803091a9274eacc8ac0"
+private const val HASH_LIBRARY = "390c78e5b951029bad359785e69b07b536a509c581cbcd0aded5e5067f187455"
+private const val HASH_MUTATE = "b907ad6b088d5bf7680fa81198996d58398c2d55dfcdf59fcc959e0be98a418a"
+private const val WEB_PLAYER_CLIENT_ID = "d8a5ed958d274c2e8ee717e6a4b0971d"
+private const val FALLBACK_APP_VERSION = "1.3.17.1053.g3871686bc9cc"
 
 private fun JsonObject.str(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
@@ -242,7 +257,7 @@ object SpotifyMapper {
         return Album(
             id = "spotify:album:$id",
             title = title,
-            type = albumType(obj.str("type")),
+            type = albumType(obj.str("type").ifBlank { obj.str("albumType") }),
             cover = imageHolder(gqlImage(obj.obj("coverArt"))),
             artists = gqlArtists(obj.obj("artists")).ifEmpty { fallbackArtists },
             trackCount = total.takeIf { it > 0 },
@@ -295,7 +310,7 @@ object SpotifyMapper {
         return Album(
             id = "spotify:album:$id",
             title = title,
-            type = albumType(obj.str("type")),
+            type = albumType(obj.str("type").ifBlank { obj.str("albumType") }),
             cover = imageHolder(gqlImage(obj.obj("coverArt"))),
             artists = gqlArtists(obj.obj("artists")).ifEmpty { fallbackArtists },
             trackCount = total.takeIf { it > 0 },
@@ -313,12 +328,17 @@ object SpotifyMapper {
         if (!uri.startsWith("spotify:playlist:") || title.isEmpty()) return null
         val id = uri.substringAfterLast(':')
         val owner = obj.obj("ownerV2")?.obj("data")?.str("name")?.trim().orEmpty()
-        val cover = gqlImage(obj.arr("images")?.firstOrNull() as? JsonObject)
+        // Current GraphQL: images = { items: [ { sources: [...] } ] }; older shape: images = [ ... ].
+        val coverObj = obj.obj("images")?.arr("items")?.firstOrNull() as? JsonObject
+            ?: obj.arr("images")?.firstOrNull() as? JsonObject
+        val cover = gqlImage(coverObj)
         val desc = obj.str("description").replace(Regex("<[^>]*>"), "").trim().ifBlank { null }
+        val caps = obj.obj("currentUserCapabilities")
+        val editable = caps != null && (caps.bool("canEditItems") || caps.bool("canEditMetadata"))
         return Playlist(
             id = "spotify:playlist:$id",
             title = title,
-            isEditable = false,
+            isEditable = editable,
             isPrivate = false,
             cover = imageHolder(cover),
             authors = if (owner.isEmpty()) emptyList() else listOf(
@@ -515,6 +535,7 @@ class SpotifyClient(
         val parsed = parseWebToken(payload) ?: return false
         token = parsed.access
         tokenUntil = parsed.until
+        parsed.clientId?.let { tokenClientId = it }
         failedUntil = 0L
         loadedStored = true
         saveToken(payload)
@@ -528,6 +549,7 @@ class SpotifyClient(
         if (parsed.until > now + 60_000L) {
             token = parsed.access
             tokenUntil = parsed.until
+            parsed.clientId?.let { tokenClientId = it }
         }
     }
 
@@ -551,17 +573,6 @@ class SpotifyClient(
         }
     }
 
-    private suspend fun callApi(path: String, method: String, body: String?, bearer: String): Pair<Int, JsonElement?> {
-        val (code, text) = withContext(Dispatchers.IO) {
-            runCatching {
-                http("https://api.spotify.com/v1$path", method, mapOf("Authorization" to "Bearer $bearer"), body)
-            }.getOrElse { 0 to "" }
-        }
-        if (code !in 200..299) return code to null
-        if (text.isBlank()) return code to JsonNull
-        return code to runCatching { json.parseToJsonElement(text) }.getOrNull()
-    }
-
     /** A valid cached user token, without opening the token WebView. */
     private fun cachedUserToken(): String? {
         val now = System.currentTimeMillis()
@@ -572,31 +583,85 @@ class SpotifyClient(
 
     fun hasUserToken(): Boolean = cachedUserToken() != null
 
-    /**
-     * Spotify Web API call for public data: the anonymous embed token is always tried
-     * first, so no call waits for the hidden WebView token mint. A user token already in
-     * memory or in the settings is only a fallback. userOnly calls (your playlists) need
-     * the login token and may mint it.
-     */
-    private suspend fun api(path: String, method: String = "GET", body: String? = null, userOnly: Boolean = false): JsonElement? {
-        if (userOnly) return userToken()?.let { t -> callApi(path, method, body, t).second }
-        val publicBearer = publicToken()
-        if (publicBearer != null) {
-            val (code, data) = callApi(path, method, body, publicBearer)
-            if (code in 200..299 && data != null) return data
-            if (code == 401 || code == 403) {
-                invalidatePublicToken()
-                publicToken()?.let { t ->
-                    val (c2, d2) = callApi(path, method, body, t)
-                    if (c2 in 200..299 && d2 != null) return d2
-                }
+    @Volatile private var appVersion: String? = null
+    @Volatile private var clientTokenValue: String? = null
+    @Volatile private var clientTokenUntil = 0L
+    private val clientTokenLock = Mutex()
+    private val appVersionLock = Mutex()
+
+    /** Current Web Player app version from open.spotify.com (appServerConfig, base64 JSON). */
+    private suspend fun appVersion(): String {
+        appVersion?.let { return it }
+        return appVersionLock.withLock {
+            appVersion?.let { return@withLock it }
+            val (code, html) = withContext(Dispatchers.IO) {
+                runCatching { http("https://open.spotify.com/", headers = mapOf("Accept" to "text/html")) }.getOrElse { 0 to "" }
             }
+            val b64 = if (code in 200..299) Regex("""<script id="appServerConfig" type="text/plain">([^<]+)</script>""").find(html)?.groupValues?.getOrNull(1) else null
+            val parsed = runCatching {
+                val raw = java.util.Base64.getDecoder().decode(b64!!.trim()).toString(Charsets.UTF_8)
+                (json.parseToJsonElement(raw) as? JsonObject)?.str("clientVersion").orEmpty()
+            }.getOrNull()
+            val v = parsed?.takeIf { it.isNotBlank() } ?: FALLBACK_APP_VERSION
+            appVersion = v
+            v
         }
-        return cachedUserToken()?.let { t -> callApi(path, method, body, t).second }
     }
 
-    /** Partner GraphQL call. Public embed token first; cached user token as fallback. */
-    private suspend fun gql(operation: String, hash: String, variables: JsonObject): JsonObject? {
+    /** Client token from clienttoken.spotify.com; null when not available (reads still work). */
+    private suspend fun clientToken(): String? {
+        val now = System.currentTimeMillis()
+        clientTokenValue?.let { if (now < clientTokenUntil - 60_000L) return it }
+        return clientTokenLock.withLock {
+            val t = System.currentTimeMillis()
+            clientTokenValue?.let { if (t < clientTokenUntil - 60_000L) return@withLock it }
+            val version = runCatching { appVersion() }.getOrNull() ?: FALLBACK_APP_VERSION
+            val cid = tokenClientId ?: WEB_PLAYER_CLIENT_ID
+            val body = buildJsonObject {
+                put("client_data", buildJsonObject {
+                    put("client_version", version)
+                    put("client_id", cid)
+                    put("js_sdk_data", buildJsonObject {
+                        put("device_brand", "unknown")
+                        put("device_model", "unknown")
+                        put("os", "android")
+                        put("os_version", "14")
+                        put("device_id", java.util.UUID.nameUUIDFromBytes(cid.toByteArray()).toString())
+                        put("device_type", "smartphone")
+                    })
+                })
+            }
+            val (code, text) = withContext(Dispatchers.IO) {
+                runCatching {
+                    http(
+                        "https://clienttoken.spotify.com/v1/clienttoken", "POST",
+                        mapOf("Origin" to "https://open.spotify.com", "Referer" to "https://open.spotify.com/", "Accept" to "application/json"),
+                        body.toString(), 12000
+                    )
+                }.getOrElse { 0 to "" }
+            }
+            val granted = if (code in 200..299) runCatching {
+                (json.parseToJsonElement(text) as? JsonObject)?.obj("granted_token")
+            }.getOrNull() else null
+            val value = granted?.str("token")?.takeIf { it.isNotBlank() }
+            if (value != null) {
+                val seconds = granted.long("expires_after_seconds").takeIf { it > 0 } ?: 3600L
+                clientTokenValue = value
+                clientTokenUntil = t + seconds.coerceIn(60L, 86_400L) * 1000L
+            }
+            value
+        }
+    }
+
+    @Volatile private var tokenClientId: String? = null
+
+    private suspend fun callGql(
+        operation: String,
+        hash: String,
+        variables: JsonObject,
+        bearer: String,
+        clientToken: String?
+    ): Pair<Int, JsonObject?> {
         val body = buildJsonObject {
             put("operationName", operation)
             put("variables", variables)
@@ -607,75 +672,170 @@ class SpotifyClient(
                 })
             })
         }.toString()
-        suspend fun once(bearer: String): Pair<Int, JsonObject?> {
-            val (code, text) = withContext(Dispatchers.IO) {
-                runCatching {
-                    http(
-                        GRAPHQL_URL, "POST",
-                        mapOf(
-                            "Authorization" to "Bearer $bearer",
-                            "Origin" to "https://open.spotify.com",
-                            "Referer" to "https://open.spotify.com/",
-                            "App-Platform" to "WebPlayer",
-                            "Accept-Language" to "en-US,en;q=0.9"
-                        ),
-                        body, 15000
-                    )
-                }.getOrElse { 0 to "" }
-            }
-            if (code !in 200..299) return code to null
-            val obj = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
-            if (obj == null || obj["errors"] != null) return code to null
-            return code to obj
+        val headers = linkedMapOf(
+            "Authorization" to "Bearer $bearer",
+            "Origin" to "https://open.spotify.com",
+            "Referer" to "https://open.spotify.com/",
+            "App-Platform" to "WebPlayer",
+            "Accept-Language" to "en-US,en;q=0.9"
+        )
+        clientToken?.takeIf { it.isNotBlank() }?.let { headers["Client-Token"] = it }
+        appVersion?.takeIf { it.isNotBlank() }?.let { headers["Spotify-App-Version"] = it }
+        val (code, text) = withContext(Dispatchers.IO) {
+            runCatching { http(GRAPHQL_URL, "POST", headers, body, 15000) }.getOrElse { 0 to "" }
         }
+        if (code !in 200..299) return code to null
+        val obj = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+        if (obj == null || obj["errors"] != null) return code to null
+        return code to obj
+    }
+
+    /** Partner GraphQL call. Public embed token first; cached user token as fallback. */
+    private suspend fun gql(operation: String, hash: String, variables: JsonObject): JsonObject? {
+        val ct = runCatching { clientToken() }.getOrNull()
         val publicBearer = publicToken()
         if (publicBearer != null) {
-            val (code, obj) = once(publicBearer)
+            val (code, obj) = callGql(operation, hash, variables, publicBearer, ct)
             if (obj != null) return obj
             if (code == 401 || code == 403) {
                 invalidatePublicToken()
                 publicToken()?.let { t ->
-                    val (_, retry) = once(t)
+                    val (_, retry) = callGql(operation, hash, variables, t, ct)
                     if (retry != null) return retry
                 }
             }
         }
         cachedUserToken()?.let { t ->
-            val (_, obj) = once(t)
+            val (_, obj) = callGql(operation, hash, variables, t, ct)
             if (obj != null) return obj
         }
         return null
     }
 
+    /** GraphQL call that needs a signed-in user. allowMint=false never opens the mint WebView. */
+    private suspend fun gqlUser(
+        operation: String,
+        hash: String,
+        variables: JsonObject,
+        allowMint: Boolean = true
+    ): JsonObject? {
+        if (!loggedIn()) return null
+        val bearer = (if (allowMint) userToken() else cachedUserToken()) ?: return null
+        val ct = runCatching { clientToken() }.getOrNull()
+        val (_, obj) = callGql(operation, hash, variables, bearer, ct)
+        return obj
+    }
 
-    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+    private fun JsonObject.objPath(vararg keys: String): JsonObject? {
+        var cur: JsonObject? = this
+        for (k in keys) cur = cur?.obj(k) ?: return null
+        return cur
+    }
 
-    suspend fun searchShelves(query: String): List<Shelf> {
-        val root = api("/search?q=${enc(query)}&type=track,playlist,album,artist&limit=10") as? JsonObject
-            ?: return emptyList()
+    private fun homeShelvesFrom(root: JsonObject): List<Shelf> {
+        val sections = root.objPath("data", "home", "sectionContainer", "sections")?.arr("items").orEmpty()
         val shelves = ArrayList<Shelf>()
-        val tracks = root.obj("tracks")?.arr("items").orEmpty()
-            .mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::track) }
+        for ((index, el) in sections.withIndex()) {
+            val sec = el as? JsonObject ?: continue
+            val titleObj = sec.obj("data")?.obj("title")
+            val title = titleObj?.let { it.str("transformedLabel").ifBlank { it.str("text") } }.orEmpty().trim().ifBlank { "Spotify" }
+            val tracks = ArrayList<Track>()
+            val others = ArrayList<EchoMediaItem>()
+            for (it in sec.obj("sectionItems")?.arr("items").orEmpty()) {
+                val content = (it as? JsonObject)?.obj("content") ?: continue
+                val data = content.obj("data") ?: continue
+                when (data.str("__typename")) {
+                    "Track" -> SpotifyMapper.gqlTrack(data)?.let { t -> if (!CoreFilters.isUnreachablePodcast(t)) tracks.add(t) }
+                    "Artist" -> SpotifyMapper.gqlArtist(data)?.let { if (!CoreFilters.isUnreachablePodcast(it)) others.add(it) }
+                    "Album" -> SpotifyMapper.gqlAlbum(data)?.let { if (!CoreFilters.isUnreachablePodcast(it)) others.add(it) }
+                    "Playlist" -> SpotifyMapper.gqlPlaylist(data)?.let { if (!CoreFilters.isUnreachablePodcast(it)) others.add(it) }
+                }
+            }
+            val id = "spotify_home_$index"
+            if (tracks.isNotEmpty()) shelves.add(Shelf.Lists.Tracks(id, title, tracks))
+            else if (others.isNotEmpty()) shelves.add(Shelf.Lists.Items(id, title, others))
+        }
+        return shelves
+    }
+
+    suspend fun searchShelves(query: String): List<Shelf> = coroutineScope {
+        val common = buildJsonObject {
+            put("searchTerm", query)
+            put("offset", 0)
+            put("limit", 10)
+            put("numberOfTopResults", 10)
+            put("includeAudiobooks", true)
+            put("includeAuthors", true)
+            put("includePreReleases", false)
+            put("includeAlbumPreReleases", false)
+            put("includeEpisodeContentRatingsV2", true)
+        }
+        val tracksD = async { gql("searchTracks", HASH_SEARCH_TRACKS, common) }
+        val artistsD = async { gql("searchArtists", HASH_SEARCH_ARTISTS, common) }
+        val albumsD = async { gql("searchAlbums", HASH_SEARCH_ALBUMS, common) }
+        val playlistsD = async { gql("searchPlaylists", HASH_SEARCH_PLAYLISTS, common) }
+        val shelves = ArrayList<Shelf>()
+        val tracks = tracksD.await()?.objPath("data", "searchV2", "tracksV2")?.arr("items").orEmpty()
+            .mapNotNull { el ->
+                val row = el as? JsonObject ?: return@mapNotNull null
+                val data = row.obj("item")?.obj("data") ?: return@mapNotNull null
+                SpotifyMapper.gqlTrack(data)
+            }
         if (tracks.isNotEmpty()) {
             shelves.add(Shelf.Lists.Tracks("spotify_tracks", "Brani", tracks, type = Shelf.Lists.Type.Grid))
         }
-        val artists = root.obj("artists")?.arr("items").orEmpty()
-            .mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::artist) }
+        val artists = artistsD.await()?.objPath("data", "searchV2", "artists")?.arr("items").orEmpty()
+            .mapNotNull { el ->
+                val row = el as? JsonObject ?: return@mapNotNull null
+                row.obj("data")?.let { SpotifyMapper.gqlArtist(it) }
+            }
         if (artists.isNotEmpty()) shelves.add(Shelf.Lists.Items("spotify_artists", "Artisti", artists))
-        val playlists = root.obj("playlists")?.arr("items").orEmpty()
-            .mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::playlist) }
+        val playlists = playlistsD.await()?.objPath("data", "searchV2", "playlists")?.arr("items").orEmpty()
+            .mapNotNull { el ->
+                val row = el as? JsonObject ?: return@mapNotNull null
+                row.obj("data")?.let { SpotifyMapper.gqlPlaylist(it) }
+            }
         if (playlists.isNotEmpty()) shelves.add(Shelf.Lists.Items("spotify_playlists", "Playlist", playlists))
-        val albums = root.obj("albums")?.arr("items").orEmpty()
-            .mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::album) }
+        val albums = albumsD.await()?.objPath("data", "searchV2", "albumsV2")?.arr("items").orEmpty()
+            .mapNotNull { el ->
+                val row = el as? JsonObject ?: return@mapNotNull null
+                row.obj("data")?.let { SpotifyMapper.gqlAlbum(it) }
+            }
         if (albums.isNotEmpty()) shelves.add(Shelf.Lists.Items("spotify_albums", "Album", albums))
-        return CoreFilters.cleanShelves(shelves)
+        CoreFilters.cleanShelves(shelves)
+    }
+
+    private suspend fun libraryPlaylists(allowMint: Boolean): List<Playlist> {
+        if (!loggedIn()) return emptyList()
+        if (!allowMint && !hasUserToken()) return emptyList()
+        val vars = buildJsonObject {
+            put("filters", JsonArray(listOf(JsonPrimitive("Playlists"))))
+            put("order", JsonNull)
+            put("textFilter", "")
+            put("features", JsonArray(listOf("LIKED_SONGS", "YOUR_EPISODES_V2", "PRERELEASES", "EVENTS").map { JsonPrimitive(it) }))
+            put("limit", 50)
+            put("offset", 0)
+            put("flatten", true)
+            put("expandedFolders", JsonArray(emptyList()))
+            put("folderUri", JsonNull)
+            put("includeFoldersWhenFlattening", false)
+        }
+        val root = gqlUser("libraryV3", HASH_LIBRARY, vars, allowMint) ?: return emptyList()
+        val items = root.objPath("data", "me", "libraryV3")?.arr("items").orEmpty()
+        val own = if (allowMint) runCatching { myProfileUri() }.getOrNull() else null
+        return items.mapNotNull { el ->
+            val wrapper = el as? JsonObject ?: return@mapNotNull null
+            val data = wrapper.obj("item")?.obj("data") ?: return@mapNotNull null
+            if (data.str("__typename") != "Playlist") return@mapNotNull null
+            val mapped = SpotifyMapper.gqlPlaylist(data) ?: return@mapNotNull null
+            val ownerUri = data.obj("ownerV2")?.obj("data")?.str("uri").orEmpty()
+            val editable = mapped.isEditable || (own != null && ownerUri == own)
+            mapped.copy(isEditable = editable)
+        }
     }
 
     private suspend fun userPlaylistsShelf(allowMint: Boolean = false): Shelf? {
-        if (!loggedIn()) return null
-        if (!allowMint && !hasUserToken()) return null
-        val root = api("/me/playlists?limit=20", userOnly = true) as? JsonObject ?: return null
-        val items = root.arr("items").orEmpty().mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::playlist) }
+        val items = libraryPlaylists(allowMint)
         return if (items.isEmpty()) null else Shelf.Lists.Items(
             "spotify_my_playlists", "Le tue playlist", items, type = Shelf.Lists.Type.Grid
         )
@@ -683,12 +843,18 @@ class SpotifyClient(
 
     suspend fun homeShelves(): List<Shelf> {
         val shelves = ArrayList<Shelf>()
-        // Public shelves first: never wait for the token WebView on the Home feed.
-        val fresh = (api("/browse/new-releases?limit=20") as? JsonObject)?.obj("albums")?.arr("items").orEmpty()
-            .mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::album) }
-        if (fresh.isNotEmpty()) {
-            shelves.add(Shelf.Lists.Items("spotify_new_releases", "Nuove uscite", fresh))
+        val vars = buildJsonObject {
+            put("timeZone", java.util.TimeZone.getDefault().id)
+            put("sp_t", "")
+            put("facet", "")
+            put("sectionItemsLimit", 10)
+            put("homeEndUserIntegration", "INTEGRATION_WEB_PLAYER")
+            put("includeEpisodeContentRatingsV2", true)
+            put("includeHomeChapterVideoCards", false)
         }
+        val root = gql("home", HASH_HOME, vars)
+        if (root != null) shelves.addAll(homeShelvesFrom(root))
+        // Own playlists only when a user token is already cached: Home never waits for the WebView.
         userPlaylistsShelf(allowMint = false)?.let { shelves.add(0, it) }
         return CoreFilters.cleanShelves(shelves)
     }
@@ -698,10 +864,14 @@ class SpotifyClient(
     suspend fun loadPlaylist(id: String): Playlist? {
         val pid = SpotifyMapper.bare(id)
         if (pid.isBlank()) return null
-        val root = gql(
-            "fetchPlaylistWithGatedEntityRelations", HASH_PLAYLIST,
-            buildJsonObject { put("uri", "spotify:playlist:$pid") }
-        ) ?: return null
+        val vars = buildJsonObject {
+            put("uri", "spotify:playlist:$pid")
+            put("offset", 0)
+            put("limit", 1)
+            put("enableWatchFeedEntrypoint", false)
+            put("includeEpisodeContentRatingsV2", true)
+        }
+        val root = gql("fetchPlaylist", HASH_PLAYLIST, vars) ?: return null
         val playlist = root.obj("data")?.obj("playlistV2") ?: return null
         return SpotifyMapper.gqlPlaylist(playlist)
     }
@@ -711,14 +881,14 @@ class SpotifyClient(
         return PagedData.Continuous { cont ->
             if (pid.isBlank()) return@Continuous Page(emptyList(), null)
             val offset = cont?.toIntOrNull() ?: 0
-            val root = gql(
-                "fetchPlaylistContentsWithGatedEntityRelations", HASH_PLAYLIST,
-                buildJsonObject {
-                    put("uri", "spotify:playlist:$pid")
-                    put("offset", offset)
-                    put("limit", 50)
-                }
-            ) ?: return@Continuous Page(emptyList(), null)
+            val vars = buildJsonObject {
+                put("uri", "spotify:playlist:$pid")
+                put("offset", offset)
+                put("limit", 50)
+                put("includeEpisodeContentRatingsV2", true)
+            }
+            val root = gql("fetchPlaylistContents", HASH_PLAYLIST, vars)
+                ?: return@Continuous Page(emptyList(), null)
             val content = root.obj("data")?.obj("playlistV2")?.obj("content")
                 ?: return@Continuous Page(emptyList(), null)
             val tracks = content.arr("items").orEmpty().mapNotNull { el ->
@@ -737,8 +907,13 @@ class SpotifyClient(
     suspend fun loadTrack(id: String): Track? {
         val tid = SpotifyMapper.bare(id)
         if (tid.isBlank()) return null
-        val root = gql("getTrack", HASH_TRACK, buildJsonObject { put("uri", "spotify:track:$tid") })
-            ?: return null
+        val root = gql(
+            "getTrack", HASH_TRACK,
+            buildJsonObject {
+                put("uri", "spotify:track:$tid")
+                put("includeVideoAssociationItems", false)
+            }
+        ) ?: return null
         val track = root.obj("data")?.obj("trackUnion") ?: return null
         return SpotifyMapper.gqlTrack(track)
     }
@@ -792,6 +967,7 @@ class SpotifyClient(
             buildJsonObject {
                 put("uri", "spotify:artist:$aid")
                 put("locale", "")
+                put("preReleaseV2", false)
             }
         ) ?: return null
         val artist = root.obj("data")?.obj("artistUnion") ?: return null
@@ -801,14 +977,234 @@ class SpotifyClient(
     suspend fun artistShelves(id: String): List<Shelf> {
         val aid = SpotifyMapper.bare(id)
         if (aid.isBlank()) return emptyList()
+        val root = gql(
+            "queryArtistOverview", HASH_ARTIST,
+            buildJsonObject {
+                put("uri", "spotify:artist:$aid")
+                put("locale", "")
+                put("preReleaseV2", false)
+            }
+        ) ?: return emptyList()
+        val artist = root.obj("data")?.obj("artistUnion") ?: return emptyList()
+        val discography = artist.obj("discography")
         val shelves = ArrayList<Shelf>()
-        val top = (api("/artists/${enc(aid)}/top-tracks") as? JsonObject)?.arr("tracks").orEmpty()
-            .mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::track) }
+        val top = discography?.obj("topTracks")?.arr("items").orEmpty().mapNotNull { el ->
+            val row = el as? JsonObject ?: return@mapNotNull null
+            row.obj("track")?.let { SpotifyMapper.gqlTrack(it) }
+        }
         if (top.isNotEmpty()) shelves.add(Shelf.Lists.Tracks("spotify_artist_top", "Brani popolari", top))
-        val albums = (api("/artists/${enc(aid)}/albums?include_groups=album,single&limit=20") as? JsonObject)
-            ?.arr("items").orEmpty().mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::album) }
+        val albums = discography?.obj("popularReleasesAlbums")?.arr("items").orEmpty().mapNotNull { el ->
+            (el as? JsonObject)?.let { SpotifyMapper.gqlAlbum(it) }
+        }
         if (albums.isNotEmpty()) shelves.add(Shelf.Lists.Items("spotify_artist_albums", "Album", albums))
         return CoreFilters.cleanShelves(shelves)
+    }
+
+    // ── Playlist edits (signed-in user, same operations as the Nalivy app) ─────────
+
+    private fun myProfileUri(root: JsonObject): String? =
+        root.objPath("data", "me", "profile")?.str("uri")
+            ?.takeIf { it.startsWith("spotify:user:") && it.length > 13 }
+
+    private suspend fun myProfileUri(): String =
+        myProfileUri(gqlUser("profileAttributes", HASH_PROFILE, JsonObject(emptyMap())) ?: JsonObject(emptyMap()))
+            ?: error("Spotify: profilo non disponibile")
+
+    private fun trackUri(track: Track): String? {
+        val raw = track.extras["uri"] ?: track.id
+        return raw.takeIf { it.startsWith("spotify:track:") }
+    }
+
+    private suspend fun gqlMutate(operation: String, variables: JsonObject) {
+        val bearer = userToken() ?: error("Spotify: accedi per modificare le playlist")
+        val ct = runCatching { clientToken() }.getOrNull()
+        val (code, obj) = callGql(operation, HASH_MUTATE, variables, bearer, ct)
+        if (code !in 200..299 || obj == null) error("Spotify: modifica playlist rifiutata (HTTP $code)")
+    }
+
+    private suspend fun spclient(path: String, body: JsonObject): JsonObject {
+        val bearer = userToken() ?: error("Spotify: accedi per modificare le playlist")
+        val ct = runCatching { clientToken() }.getOrNull()
+        val headers = linkedMapOf(
+            "Authorization" to "Bearer $bearer",
+            "App-Platform" to "WebPlayer",
+            "Origin" to "https://open.spotify.com",
+            "Referer" to "https://open.spotify.com/",
+            "Accept" to "application/json"
+        )
+        ct?.takeIf { it.isNotBlank() }?.let { headers["Client-Token"] = it }
+        val (code, text) = withContext(Dispatchers.IO) {
+            runCatching { http("https://spclient.wg.spotify.com/$path", "POST", headers, body.toString(), 15000) }
+                .getOrElse { 0 to "" }
+        }
+        if (code !in 200..299) error("Spotify: richiesta playlist fallita (HTTP $code)")
+        return runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: JsonObject(emptyMap())
+    }
+
+    private fun updateListAttributes(title: String, description: String): JsonObject = buildJsonObject {
+        put("kind", 6)
+        put("updateListAttributes", buildJsonObject {
+            put("newAttributes", buildJsonObject {
+                put("values", buildJsonObject {
+                    put("name", title)
+                    put("description", description)
+                    put("formatAttributes", JsonArray(emptyList()))
+                    put("pictureSize", JsonArray(emptyList()))
+                })
+                put("noValue", JsonArray(emptyList()))
+            })
+        })
+    }
+
+    private fun deltaBody(ops: List<JsonObject>): JsonObject = buildJsonObject {
+        put("deltas", JsonArray(listOf(buildJsonObject {
+            put("ops", JsonArray(ops))
+            put("info", buildJsonObject { put("source", buildJsonObject { put("client", 5) }) })
+        })))
+    }
+
+    private suspend fun rootlistChanges(id: String, add: Boolean, uri: String) {
+        val user = myProfileUri().removePrefix("spotify:user:")
+        val item = buildJsonObject {
+            put("uri", uri)
+            if (add) put("attributes", buildJsonObject {
+                put("timestamp", System.currentTimeMillis())
+                put("formatAttributes", JsonArray(emptyList()))
+                put("availableSignals", JsonArray(emptyList()))
+            })
+        }
+        val op = buildJsonObject {
+            put("kind", if (add) 2 else 3)
+            put(if (add) "add" else "rem", buildJsonObject {
+                put("items", JsonArray(listOf(item)))
+                put(if (add) "addFirst" else "itemsAsKey", true)
+            })
+        }
+        spclient("playlist/v2/user/$user/rootlist/changes", deltaBody(listOf(op)))
+    }
+
+    /** Current playlist rows as (uid, track uri), capped at 5000 rows. */
+    private suspend fun playlistRows(pid: String): List<Pair<String, String>> {
+        val bearer = userToken() ?: error("Spotify: accedi per modificare le playlist")
+        val ct = runCatching { clientToken() }.getOrNull()
+        val out = ArrayList<Pair<String, String>>()
+        var offset = 0
+        while (offset < 5000) {
+            val vars = buildJsonObject {
+                put("uri", "spotify:playlist:$pid")
+                put("offset", offset)
+                put("limit", 100)
+                put("includeEpisodeContentRatingsV2", true)
+            }
+            val (_, root) = callGql("fetchPlaylistContents", HASH_PLAYLIST, vars, bearer, ct)
+            val content = root?.obj("data")?.obj("playlistV2")?.obj("content") ?: break
+            val rows = content.arr("items").orEmpty()
+            for (el in rows) {
+                val row = el as? JsonObject ?: continue
+                val uid = row.str("uid")
+                if (uid.isBlank()) continue
+                val uri = row.obj("itemV2")?.obj("data")?.str("uri").orEmpty()
+                out.add(uid to uri)
+            }
+            val total = content.long("totalCount")
+            offset += rows.size
+            if (rows.isEmpty() || offset.toLong() >= total) break
+        }
+        return out
+    }
+
+    suspend fun listEditablePlaylists(track: Track?): List<Pair<Playlist, Boolean>> {
+        if (!loggedIn()) return emptyList()
+        // Only owned/collaborative playlists (isEditable comes from capabilities or owner match).
+        return libraryPlaylists(allowMint = true).filter { it.isEditable }.map { it to false }
+    }
+
+    suspend fun createPlaylist(title: String, description: String?): Playlist {
+        val desc = description.orEmpty()
+        val created = spclient("playlist/v2/playlist", buildJsonObject {
+            put("ops", JsonArray(listOf(updateListAttributes(title, desc))))
+        })
+        val uri = created.str("uri")
+        if (!uri.startsWith("spotify:playlist:")) error("Spotify: creazione playlist non confermata")
+        val id = uri.substringAfterLast(':')
+        rootlistChanges(id, add = true, uri = uri)
+        return Playlist(
+            id = "spotify:playlist:$id",
+            title = title,
+            isEditable = true,
+            isPrivate = true,
+            description = desc.ifBlank { null },
+            extras = mapOf("uri" to "spotify:playlist:$id", "type" to "playlist")
+        )
+    }
+
+    suspend fun editPlaylistMetadata(playlist: Playlist, title: String, description: String?) {
+        val pid = SpotifyMapper.bare(playlist.id)
+        if (pid.isBlank()) return
+        spclient("playlist/v2/playlist/$pid/changes", deltaBody(listOf(updateListAttributes(title, description.orEmpty()))))
+    }
+
+    suspend fun deletePlaylist(playlist: Playlist) {
+        val pid = SpotifyMapper.bare(playlist.id)
+        if (pid.isBlank()) return
+        rootlistChanges(pid, add = false, uri = "spotify:playlist:$pid")
+    }
+
+    suspend fun addTracksToPlaylist(playlist: Playlist, index: Int, new: List<Track>) {
+        val pid = SpotifyMapper.bare(playlist.id)
+        if (pid.isBlank() || new.isEmpty()) return
+        val uris = new.mapNotNull { trackUri(it) }
+        if (uris.isEmpty()) return
+        val rows = playlistRows(pid)
+        val target = rows.getOrNull(index)?.first
+        val position = buildJsonObject {
+            put("moveType", if (target != null) "BEFORE_UID" else "BOTTOM_OF_PLAYLIST")
+            put("fromUid", target?.let { JsonPrimitive(it) } ?: JsonNull)
+        }
+        val vars = buildJsonObject {
+            put("playlistUri", "spotify:playlist:$pid")
+            put("playlistItemUris", JsonArray(uris.map { JsonPrimitive(it) }))
+            put("newPosition", position)
+        }
+        gqlMutate("addToPlaylist", vars)
+    }
+
+    suspend fun removeTracksFromPlaylist(playlist: Playlist, tracks: List<Track>, indexes: List<Int>) {
+        val pid = SpotifyMapper.bare(playlist.id)
+        if (pid.isBlank()) return
+        val rows = playlistRows(pid)
+        val uids = LinkedHashSet<String>()
+        for (i in indexes) rows.getOrNull(i)?.first?.let { uids.add(it) }
+        if (uids.isEmpty()) {
+            val want = tracks.mapNotNull { trackUri(it) }.toSet()
+            rows.filter { it.second in want }.forEach { uids.add(it.first) }
+        }
+        if (uids.isEmpty()) return
+        val vars = buildJsonObject {
+            put("playlistUri", "spotify:playlist:$pid")
+            put("uids", JsonArray(uids.map { JsonPrimitive(it) }))
+        }
+        gqlMutate("removeFromPlaylist", vars)
+    }
+
+    suspend fun moveTrackInPlaylist(playlist: Playlist, fromIndex: Int, toIndex: Int) {
+        val pid = SpotifyMapper.bare(playlist.id)
+        if (pid.isBlank()) return
+        val rows = playlistRows(pid)
+        val source = rows.getOrNull(fromIndex)?.first ?: return
+        val remaining = rows.filterIndexed { i, _ -> i != fromIndex }
+        val to = toIndex.coerceIn(0, remaining.size)
+        val target = remaining.getOrNull(to)?.first
+        val position = buildJsonObject {
+            put("moveType", if (target != null) "BEFORE_UID" else "BOTTOM_OF_PLAYLIST")
+            put("fromUid", target?.let { JsonPrimitive(it) } ?: JsonNull)
+        }
+        val vars = buildJsonObject {
+            put("playlistUri", "spotify:playlist:$pid")
+            put("uids", JsonArray(listOf(JsonPrimitive(source))))
+            put("newPosition", position)
+        }
+        gqlMutate("moveItemsInPlaylist", vars)
     }
 }
 /**

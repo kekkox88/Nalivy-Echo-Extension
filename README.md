@@ -32,22 +32,32 @@ are no longer needed.
 - **Podcast filter**: Spotify podcast shows/episodes that the audio lanes cannot play are removed
   from every metadata shelf, and shelves left empty disappear. Search never asks Spotify for
   shows/episodes.
-- **Spotify metadata (login)**: log in from this extension page (Echo login WebView, Spotify
-  account page). The `sp_dc` session cookie is kept in the extension settings and exchanged for a
-  Spotify Web API token. Search returns tracks, artists, playlists and albums; playlists, tracks,
-  albums and artists open with full metadata; Home shows your playlists and the new releases;
-  Library shows your playlists. Logging out clears the cookie.
+- **Spotify metadata (login)**: log in from this extension page (Echo login WebView, standard
+  Spotify login page without `allow_password=1`): Spotify can use the e-mail code (OTP) step it
+  now prefers, and the password step also works. The `sp_dc` session cookie is kept in the
+  extension settings and exchanged for a Spotify Web Player token. Search returns tracks,
+  artists, playlists and albums; playlists, tracks, albums and artists open with full metadata;
+  Home shows the Spotify home shelves and your playlists; Library shows your playlists. With the
+  login token, Echo can also edit your Spotify playlists (create, rename/description, delete,
+  add, remove and move tracks) with the same operations as the Nalivy app. Logging out clears
+  the cookie.
   Since v2.0.2 the bearer token comes from the Spotify Web Player page in Echo's hidden WebView
   (`SpotifyTokenRequest`), because `open.spotify.com/get_access_token` answers 403. The whole
   login cookie is kept in `sp_cookie` (and `sp_dc`), sent in the page request and set by
   page-start JS; a page hook reads the `/api/token` answer and the token answer is kept in the
   settings until it expires. Anonymous answers are ignored. Since v2.0.5 public metadata never
   waits for this WebView: the anonymous embed token is tried first.
+- **Spotify metadata (unreleased)**: all metadata now uses the partner GraphQL API (Pathfinder)
+  with current Nalivy operation hashes: search, home shelves, tracks, albums, playlists,
+  artists and your library. The Spotify Web API is no longer used: it answers 429
+  `QUOTA_EXCEEDED` even with the public token and a client token. Playlist edits use the
+  GraphQL mutations (`addToPlaylist`, `removeFromPlaylist`, `moveItemsInPlaylist`) and the
+  spclient playlist endpoints (create, metadata, rootlist) with the login token and a client
+  token, as the Nalivy app does.
 - **Core 1.3.52 (v2.0.5)**: YTV exact fallback retries "made for kids" videos (video podcasts)
   with the `IOS_PRODUCER` client after VISIONOS `UNPLAYABLE` (AAC URLs, own User-Agent), so they
   play. Spotify public metadata uses the partner GraphQL API with the embed token for tracks,
-  albums, playlists and artists (the anonymous Web API answers 429 on those endpoints); search
-  and new releases still use the Web API. GraphQL mapping is covered by unit tests.
+  albums, playlists and artists.
 - **Core 1.3.51 (v2.0.4)**: YTV exact fallback uses one codec family only (2 probes), a 3000 ms YTV budget and a 9000 ms YouTube cap, with safe `[YT-VIDEO]` diagnostics. Public Spotify metadata now runs on the anonymous embed token (`open.spotify.com/embed/...`), so search, tracks, albums, artists, playlists and new releases load without login; the user token is read synchronously from the first authenticated API request, with a 26 s timeout, and `/me/playlists` needs the login token.
 - **Core 1.3.50 (v2.0.3)**: when GD Studio is down, held or times out, NetEase falls back to
   Meting (`qijieya`, br=999 FLAC / br=320 MP3) with a file probe, so NetEase FLAC tracks do not
