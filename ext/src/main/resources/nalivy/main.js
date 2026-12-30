@@ -37,6 +37,60 @@ var NC_TRANSLIT = (function () {
   var PY_SYL = 'a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo da dai dan dang dao de deng di dian diao die ding diu dong dou du duan dui dun duo e en er fa fan fang fei fen feng fou fu ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo ha hai han hang hao he hei hen heng hong hou hu hua huai huan huang hui hun huo ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu long lou lu luan lue lun luo ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu na nai nan nang nao ne nei nen neng ng ni nian niang niao nie nin ning niu nong nou nu nuan nue nuo o ou pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun ran rang rao re ren reng ri rong rou ru ruan rui run ruo sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo ta tai tan tang tao te teng ti tian tiao tie ting tong tou tu tuan tui tun tuo wa wai wan wang wei wen weng wo wu xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo'.split(' ');
   var PY_DATA = '啊00阿00埃01挨01哎01唉01哀01皑01癌01蔼01矮01艾01碍01爱01隘01鞍02氨02安02俺02按02暗02岸02胺02案02肮03昂03盎03凹04敖04熬04翱04袄04傲04奥04懊04澳04芭05捌05扒05叭05吧05笆05八05疤05巴05拔05跋05靶05把05耙05坝05霸05罢05爸05白06柏06百06摆06佰06败06拜06稗06斑07班07搬07扳07般07颁07板07版07扮07拌07伴07瓣07半07办07绊07邦08帮08梆08榜08膀08绑08棒08磅08蚌08镑08傍08谤08苞09胞09包09褒09剥0j薄09雹09保09堡09饱09宝09抱09报09暴09豹09鲍09爆09杯0a碑0a悲0a卑0a北0a辈0a背0a贝0a钡0a倍0a狈0a备0a惫0a焙0a被0a奔0b苯0b本0b笨0b崩0c绷0c甭0c泵0c蹦0c迸0c逼0d鼻0d比0d鄙0d笔0d彼0d碧0d蓖0d蔽0d毕0d毙0d毖0d币0d庇0d痹0d闭0d敝0d弊0d必0d辟6i壁0d臂0d避0d陛0d鞭0e边0e编0e贬0e扁0e便0e变0e卞0e辨0e辩0e辫0e遍0e标0f彪0f膘0f表0f鳖0g憋0g别0g瘪0g彬0h斌0h濒0h滨0h宾0h摈0h兵0i冰0i柄0i丙0i秉0i饼0i炳0i病0i并0i玻0j菠0j播0j拨0j钵0j波0j博0j勃0j搏0j铂0j箔0j伯0j帛0j舶0j脖0j膊0j渤0j泊6o驳0j捕0k卜0j哺0k补0k埠0k不0k布0k步0k簿0k部0k怖0k擦0l猜0m裁0m材0m才0m财0m睬0m踩0m采0m彩0m菜0m蔡0m餐0n参0n蚕0n残0n惭0n惨0n灿0n苍0o舱0o仓0o沧0o藏0o操0p糙0p槽0p曹0p草0p厕0q策0q侧0q册0q测0q层0s蹭0s插0t叉0t茬0t茶0t查0t碴0t搽0t察0t岔0t差0t诧0t拆0u柴0u豺0u搀0v掺0v蝉0v馋0v谗0v缠0v铲0v产0v阐0v颤0v昌0w猖0w场0w尝0w常0w长af偿0w肠0w厂0w敞0w畅0w唱0w倡0w超0x抄0x钞0x朝0x嘲0x潮0x巢0x吵0x炒0x车0y扯0y撤0y掣0y彻0y澈0y郴0z臣0z辰0z尘0z晨0z忱0z沉0z陈0z趁0z衬0z撑10称10城10橙10成10呈10乘10程10惩10澄10诚10承10逞10骋10秤10吃11痴11持11匙11池11迟11弛11驰11耻11齿11侈11尺11赤11翅11斥11炽11充12冲12虫12崇12宠12抽13酬13畴13踌13稠13愁13筹13仇13绸13瞅13丑13臭13初14出14橱14厨14躇14锄14雏14滁14除14楚14础14储14矗14搐14触14处14揣15川16穿16椽16传16船16喘16串16疮17窗17幢17床17闯17创17吹18炊18捶18锤18垂18春19椿19醇19唇19淳19纯19蠢19戳1a绰1a疵1b茨1b磁1b雌1b辞1b慈1b瓷1b词1b此1b刺1b赐1b次1b聪1c葱1c囱1c匆1c从1c丛1c凑1d粗1e醋1e簇1e促1e蹿1f篡1f窜1f摧1g崔1g催1g脆1g瘁1g粹1g淬1g翠1g村1h存1h寸1h磋1i撮1i搓1i措1i挫1i错1i搭1j达1j答1j瘩1j打1j大1j呆1k歹1k傣1k戴1k带1k殆1k代1k贷1k袋1k待1k逮1k怠1k耽1l担1l丹1l单1l郸1l掸1l胆1l旦1l氮1l但1l惮1l淡1l诞1l弹1l蛋1l当1m挡1m党1m荡1m档1m刀1n捣1n蹈1n倒1n岛1n祷1n导1n到1n稻1n悼1n道1n盗1n德1o得1o的1o蹬1p灯1p登1p等1p瞪1p凳1p邓1p堤1q低1q滴1q迪1q敌1q笛1q狄1q涤1q翟1q嫡1q抵1q底1q地1o蒂1q第1q帝1q弟1q递1q缔1q颠1r掂1r滇1r碘1r点1r典1r靛1r垫1r电1r佃1r甸1r店1r惦1r奠1r淀1r殿1r碉1s叼1s雕1s凋1s刁1s掉1s吊1s钓1s调1s跌1t爹1t碟1t蝶1t迭1t谍1t叠1t丁1u盯1u叮1u钉1u顶1u鼎1u锭1u定1u订1u丢1v东1w冬1w董1w懂1w动1w栋1w侗1w恫1w冻1w洞1w兜1x抖1x斗1x陡1x豆1x逗1x痘1x都1x督1y毒1y犊1y独1y读1y堵1y睹1y赌1y杜1y镀1y肚1y度1y渡1y妒1y端1z短1z锻1z段1z断1z缎1z堆20兑20队20对20墩21吨21蹲21敦21顿21囤21钝21盾21遁21掇22哆22多22夺22垛22躲22朵22跺22舵22剁22惰22堕22蛾23峨23鹅23俄23额23讹23娥23恶23厄23扼23遏23鄂23饿23恩24而25儿25耳25尔25饵25洱25二25贰25发26罚26筏26伐26乏26阀26法26珐26藩27帆27番27翻27樊27矾27钒27繁27凡27烦27反27返27范27贩27犯27饭27泛27坊28芳28方28肪28房28防28妨28仿28访28纺28放28菲29非29啡29飞29肥29匪29诽29吠29肺29废29沸29费29芬2a酚2a吩2a氛2a分2a纷2a坟2a焚2a汾2a粉2a奋2a份2a忿2a愤2a粪2a丰2b封2b枫2b蜂2b峰2b锋2b风2b疯2b烽2b逢2b冯2b缝2b讽2b奉2b凤2b佛2d否2c夫2d敷2d肤2d孵2d扶2d拂2d辐2d幅2d氟2d符2d伏2d俘2d服2d浮2d涪2d福2d袱2d弗2d甫2d抚2d辅2d俯2d釜2d斧2d脯6q腑2d府2d腐2d赴2d副2d覆2d赋2d复2d傅2d付2d阜2d父2d腹2d负2d富2d讣2d附2d妇2d缚2d咐2d噶2e嘎2e该2f改2f概2f钙2f盖2f溉2f干2g甘2g杆2g柑2g竿2g肝2g赶2g感2g秆2g敢2g赣2g冈2h刚2h钢2h缸2h肛2h纲2h岗2h港2h杠2h篙2i皋2i高2i膏2i羔2i糕2i搞2i镐2i稿2i告2i哥2j歌2j搁2j戈2j鸽2j胳2j疙2j割2j革2j葛2j格2j蛤2x阁2j隔2j铬2j个2j各2j给2k根2l跟2l耕2m更2m庚2m羹2m埂2m耿2m梗2m工2n攻2n功2n恭2n龚2n供2n躬2n公2n宫2n弓2n巩2n汞2n拱2n贡2n共2n钩2o勾2o沟2o苟2o狗2o垢2o构2o购2o够2o辜2p菇2p咕2p箍2p估2p沽2p孤2p姑2p鼓2p古2p蛊2p骨2p谷2p股2p故2p顾2p固2p雇2p刮2q瓜2q剐2q寡2q挂2q褂2q乖2r拐2r怪2r棺2s关2s官2s冠2s观2s管2s馆2s罐2s惯2s灌2s贯2s光2t广2t逛2t瑰2u规2u圭2u硅2u归2u龟2u闺2u轨2u鬼2u诡2u癸2u桂2u柜2u跪2u贵2u刽2u辊2v滚2v棍2v锅2w郭2w国2w果2w裹2w过2w哈2x骸2y孩2y海2y氦2y亥2y害2y骇2y酣2z憨2z邯2z韩2z含2z涵2z寒2z函2z喊2z罕2z翰2z撼2z捍2z旱2z憾2z悍2z焊2z汗2z汉2z夯30杭30航30壕31嚎31豪31毫31郝31好31耗31号31浩31呵32喝32荷32菏32核32禾32和32何32合32盒32貉31阂32河32涸32赫32褐32鹤32贺32嘿33黑33痕34很34狠34恨34哼35亨35横35衡35恒35轰36哄36烘36虹36鸿36洪36宏36弘36红36喉37侯37猴37吼37厚37候37后37呼38乎38忽38瑚38壶38葫38胡38蝴38狐38糊38湖38弧38虎38唬38护38互38沪38户38花39哗39华39猾39滑39画39划39化39话39槐3a徊3a怀3a淮3a坏3a欢3b环3b桓3b还2y缓3b换3b患3b唤3b痪3b豢3b焕3b涣3b宦3b幻3b荒3c慌3c黄3c磺3c蝗3c簧3c皇3c凰3c惶3c煌3c晃3c幌3c恍3c谎3c灰3d挥3d辉3d徽3d恢3d蛔3d回3d毁3d悔3d慧3d卉3d惠3d晦3d贿3d秽3d会3d烩3d汇3d讳3d诲3d绘3d荤3e昏3e婚3e魂3e浑3e混3e豁3f活3f伙3f火3f获3f或3f惑3f霍3f货3f祸3f击3g圾3g基3g机3g畸3g稽3g积3g箕3g肌3g饥3g迹3g激3g讥3g鸡3g姬3g绩3g缉3g吉3g极3g棘3g辑3g籍3g集3g及3g急3g疾3g汲3g即3g嫉3g级3g挤3g几3g脊3g己3g蓟3g技3g冀3g季3g伎3g祭3g剂3g悸3g济3g寄3g寂3g计3g记3g既3g忌3g际3g妓3g继3g纪3g嘉3h枷3h夹3h佳3h家3h加3h荚3h颊3h贾3h甲3h钾3h假3h稼3h价3h架3h驾3h嫁3h歼3i监3i坚3i尖3i笺3i间3i煎3i兼3i肩3i艰3i奸3i缄3i茧3i检3i柬3i碱3i硷3i拣3i捡3i简3i俭3i剪3i减3i荐3i槛3w鉴3i践3i贱3i见3i键3i箭3i件3i健3i舰3i剑3i饯3i渐3i溅3i涧3i建3i僵3j姜3j将3j浆3j江3j疆3j蒋3j桨3j奖3j讲3j匠3j酱3j降3j蕉3k椒3k礁3k焦3k胶3k交3k郊3k浇3k骄3k娇3k嚼3s搅3k铰3k矫3k侥3k脚3k狡3k角3k饺3k缴3k绞3k剿3k教3k酵3k轿3k较3k叫3k窖3k揭3l接3l皆3l秸3l街3l阶3l截3l劫3l节3l桔3l杰3l捷3l睫3l竭3l洁3l结3l解3l姐3l戒3l藉3g芥3l界3l借3l介3l疥3l诫3l届3l巾3m筋3m斤3m金3m今3m津3m襟3m紧3m锦3m仅3m谨3m进3m靳3m晋3m禁3m近3m烬3m浸3m尽3m劲3m荆3n兢3n茎3n睛3n晶3n鲸3n京3n惊3n精3n粳3n经3n井3n警3n景3n颈3n静3n境3n敬3n镜3n径3n痉3n靖3n竟3n竞3n净3n炯3o窘3o揪3p究3p纠3p玖3p韭3p久3p灸3p九3p酒3p厩3p救3p旧3p臼3p舅3p咎3p就3p疚3p鞠3q拘3q狙3q疽3q居3q驹3q菊3q局3q咀3q矩3q举3q沮3q聚3q拒3q据3q巨3q具3q距3q踞3q锯3q俱3q句3q惧3q炬3q剧3q捐3r鹃3r娟3r倦3r眷3r卷3r绢3r撅3s攫3s抉3s掘3s倔3s爵3s觉3s决3s诀3s绝3s均3t菌3t钧3t军3t君3t峻3t俊3t竣3t浚3t郡3t骏3t喀3u咖3u卡3u咯2j开3v揩3v楷3v凯3v慨3v刊3w堪3w勘3w坎3w砍3w看3w康3x慷3x糠3x扛3x抗3x亢3x炕3x考3y拷3y烤3y靠3y坷3z苛3z柯3z棵3z磕3z颗3z科3z壳3z咳2y可3z渴3z克3z刻3z客3z课3z肯41啃41垦41恳41坑42吭42空43恐43孔43控43抠44口44扣44寇44枯45哭45窟45苦45酷45库45裤45夸46垮46挎46跨46胯46块47筷47侩47快47宽48款48匡49筐49狂49框49矿49眶49旷49况49亏4a盔4a岿4a窥4a葵4a奎4a魁4a傀4a馈4a愧4a溃4a坤4b昆4b捆4b困4b括4c扩4c廓4c阔4c垃4d拉4d喇4d蜡4d腊4d辣4d啦4d莱4e来4e赖4e蓝4f婪4f栏4f拦4f篮4f阑4f兰4f澜4f谰4f揽4f览4f懒4f缆4f烂4f滥4f琅4g榔4g狼4g廊4g郎4g朗4g浪4g捞4h劳4h牢4h老4h佬4h姥4h酪4h烙4h涝4h勒4j乐4i雷4j镭4j蕾4j磊4j累4j儡4j垒4j擂4j肋4j类4j泪4j棱4k楞4k冷4k厘4l梨4l犁4l黎4l篱4l狸4l离4l漓4l理4l李4l里4l鲤4l礼4l莉4l荔4l吏4l栗4l丽4l厉4l励4l砾4l历4l利4l傈4l例4l俐4l痢4l立4l粒4l沥4l隶4l力4l璃4l哩4l俩4m联4n莲4n连4n镰4n廉4n怜4n涟4n帘4n敛4n脸4n链4n恋4n炼4n练4n粮4o凉4o梁4o粱4o良4o两4o辆4o量4o晾4o亮4o谅4o撩4p聊4p僚4p疗4p燎4p寥4p辽4p潦4p了4i撂4p镣4p廖4p料4p列4q裂4q烈4q劣4q猎4q琳4r林4r磷4r霖4r临4r邻4r鳞4r淋4r凛4r赁4r吝4r拎4r玲4s菱4s零4s龄4s铃4s伶4s羚4s凌4s灵4s陵4s岭4s领4s另4s令4s溜4t琉4t榴4t硫4t馏4t留4t刘4t瘤4t流4t柳4t六4t龙4u聋4u咙4u笼4u窿4u隆4u垄4u拢4u陇4u楼4v娄4v搂4v篓4v漏4v陋4v芦4w卢4w颅4w庐4w炉4w掳4w卤4w虏4w鲁4w麓4w碌4w露4w路4w赂4w鹿4w潞4w禄4w录4w陆4w戮4w驴4w吕4w铝4w侣4w旅4w履4w屡4w缕4w虑4w氯4w律4w率4w滤4w绿4w峦4x挛4x孪4x滦4x卵4x乱4x掠4y略4y抡4z轮4z伦4z仑4z沦4z纶4z论4z萝50螺50罗50逻50锣50箩50骡50裸50落50洛50骆50络50妈51麻51玛51码51蚂51马51骂51嘛51吗51埋52买52麦52卖52迈52脉52瞒53馒53蛮53满53蔓53曼53慢53漫53谩53芒54茫54盲54氓54忙54莽54猫55茅55锚55毛55矛55铆55卯55茂55冒55帽55貌55贸55么56玫57枚57梅57酶57霉57煤57没57眉57媒57镁57每57美57昧57寐57妹57媚57门58闷58们58萌59蒙59檬59盟59锰59猛59梦59孟59眯5a醚5a靡5a糜5a迷5a谜5a弥5a米5a秘5a觅5a泌5a蜜5a密5a幂5a棉5b眠5b绵5b冕5b免5b勉5b娩5b缅5b面5b苗5c描5c瞄5c藐5c秒5c渺5c庙5c妙5c蔑5d灭5d民5e抿5e皿5e敏5e悯5e闽5e明5f螟5f鸣5f铭5f名5f命5f谬5g摸5h摹5h蘑5h模5h膜5h磨5h摩5h魔5h抹5h末5h莫5h墨5h默5h沫5h漠5h寞5h陌5h谋5i牟5i某5i拇5j牡5j亩5j姆5j母5j墓5j暮5j幕5j募5j慕5j木5j目5j睦5j牧5j穆5j拿5k哪5k呐5k钠5k那5k娜5k纳5k氖5l乃5l奶5l耐5l奈5l南5m男5m难5m囊5n挠5o脑5o恼5o闹5o淖5o呢5p馁5q内5q嫩5r能5s妮5u霓5u倪5u泥5u尼5u拟5u你5u匿5u腻5u逆5u溺5u蔫5v拈5v年5v碾5v撵5v捻5v念5v娘5w酿5w鸟5x尿5x捏5y聂5y孽5y啮5y镊5y镍5y涅5y您5z柠60狞60凝60宁60拧60泞60牛61扭61钮61纽61脓62浓62农62弄62奴64努64怒64女64暖65虐66疟66挪67懦67糯67诺67哦68欧69鸥69殴69藕69呕69偶69沤69啪6a趴6a爬6a帕6a怕6a琶6a拍6b排6b牌6b徘6b湃6b派6b攀6c潘6c盘6c磐6c盼6c畔6c判6c叛6c乓6d庞6d旁6d耪6d胖6d抛6e咆6e刨6e炮6e袍6e跑6e泡6e呸6f胚6f培6f裴6f赔6f陪6f配6f佩6f沛6f喷6g盆6g砰6h抨6h烹6h澎6h彭6h蓬6h棚6h硼6h篷6h膨6h朋6h鹏6h捧6h碰6h坯6i砒6i霹6i批6i披6i劈6i琵6i毗6i啤6i脾6i疲6i皮6i匹6i痞6i僻6i屁6i譬6i篇6j偏6j片6j骗6j飘6k漂6k瓢6k票6k撇6l瞥6l拼6m频6m贫6m品6m聘6m乒6n坪6n苹6n萍6n平6n凭6n瓶6n评6n屏6n坡6o泼6o颇6o婆6o破6o魄6o迫6o粕6o剖6p扑6q铺6q仆6q莆6q葡6q菩6q蒲6q埔0k朴6q圃6q普6q浦6q谱6q曝6q瀑6q期6r欺6r栖6r戚6r妻6r七6r凄6r漆6r柒6r沏6r其6r棋6r奇6r歧6r畦6r崎6r脐6r齐6r旗6r祈6r祁6r骑6r起6r岂6r乞6r企6r启6r契6r砌6r器6r气6r迄6r弃6r汽6r泣6r讫6r掐6s恰6s洽6s牵6t扦6t钎6t铅6t千6t迁6t签6t仟6t谦6t乾6t黔6t钱6t钳6t前6t潜6t遣6t浅6t谴6t堑6t嵌6t欠6t歉6t枪6u呛6u腔6u羌6u墙6u蔷6u强6u抢6u橇6v锹6v敲6v悄6v桥6v瞧6v乔6v侨6v巧6v鞘6v撬6v翘6v峭6v俏6v窍6v切6w茄3h且6w怯6w窃6w钦6x侵6x亲6x秦6x琴6x勤6x芹6x擒6x禽6x寝6x沁6x青6y轻6y氢6y倾6y卿6y清6y擎6y晴6y氰6y情6y顷6y请6y庆6y琼6z穷6z秋70丘70邱70球70求70囚70酋70泅70趋71区71蛆71曲71躯71屈71驱71渠71取71娶71龋71趣71去71圈72颧72权72醛72泉72全72痊72拳72犬72券72劝72缺73炔73瘸73却73鹊73榷73确73雀73裙74群74然75燃75冉75染75瓤76壤76攘76嚷76让76饶77扰77绕77惹78热78壬79仁79人79忍79韧79任79认79刃79妊79纫79扔7a仍7a日7b戎7c茸7c蓉7c荣7c融7c熔7c溶7c容7c绒7c冗7c揉7d柔7d肉7d茹7e蠕7e儒7e孺7e如7e辱7e乳7e汝7e入7e褥7e软7f阮7f蕊7g瑞7g锐7g闰7h润7h若7i弱7i撒7j洒7j萨7j腮7k鳃7k塞7k赛7k三7l叁7l伞7l散7l桑7m嗓7m丧7m搔7n骚7n扫7n嫂7n瑟7o色7o涩7o森7p僧7q莎7r砂7r杀7r刹7r沙7r纱7r傻7r啥7r煞7r筛7s晒7s珊7t苫7t杉7t山7t删7t煽7t衫7t闪7t陕7t擅7t赡7t膳7t善7t汕7t扇7t缮7t墒7u伤7u商7u赏7u晌7u上7u尚7u裳7u梢7v捎7v稍7v烧7v芍7v勺7v韶7v少7v哨7v邵7v绍7v奢7w赊7w蛇7w舌7w舍7w赦7w摄7w射7w慑7w涉7w社7w设7w砷7y申7y呻7y伸7y身7y深7y娠7y绅7y神7y沈7y审7y婶7y甚7y肾7y慎7y渗7y声7z生7z甥7z牲7z升7z绳7z省7z盛7z剩7z胜7z圣7z师80失80狮80施80湿80诗80尸80虱80十80石80拾80时80什7y食80蚀80实80识80史80矢80使80屎80驶80始80式80示80士80世80柿80事80拭80誓80逝80势80是80嗜80噬80适80仕80侍80释80饰80氏80市80恃80室80视80试80收81手81首81守81寿81授81售81受81瘦81兽81蔬82枢82梳82殊82抒82输82叔82舒82淑82疏82书82赎82孰82熟82薯82暑82曙82署82蜀82黍82鼠82属82术82述82树82束82戍82竖82墅82庶82数82漱82恕82刷83耍83摔84衰84甩84帅84栓85拴85霜86双86爽86谁7x水87睡87税87吮88瞬88顺88舜88说89硕89朔89烁89斯8a撕8a嘶8a思8a私8a司8a丝8a死8a肆8a寺8a嗣8a四8a伺1b似8a饲8a巳8a松8b耸8b怂8b颂8b送8b宋8b讼8b诵8b搜8c艘8c擞8c嗽8c苏8d酥8d俗8d素8d速8d粟8d僳8d塑8d溯8d宿8d诉8d肃8d酸8e蒜8e算8e虽8f隋8f随8f绥8f髓8f碎8f岁8f穗8f遂8f隧8f祟8f孙8g损8g笋8g蓑8h梭8h唆8h缩8h琐8h索8h锁8h所8h塌8i他8i它8i她8i塔8i獭8i挞8i蹋8i踏8i胎8j苔8j抬8j台8j泰8j酞8j太8j态8j汰8j坍8k摊8k贪8k瘫8k滩8k坛8k檀8k痰8k潭8k谭8k谈8k坦8k毯8k袒8k碳8k探8k叹8k炭8k汤8l塘8l搪8l堂8l棠8l膛8l唐8l糖8l倘8l躺8l淌8l趟8l烫8l掏8m涛8m滔8m绦8m萄8m桃8m逃8m淘8m陶8m讨8m套8m特8n藤8o腾8o疼8o誊8o梯8p剔8p踢8p锑8p提8p题8p蹄8p啼8p体8p替8p嚏8p惕8p涕8p剃8p屉8p天8q添8q填8q田8q甜8q恬8q舔8q腆8q挑8r条8r迢8r眺8r跳8r贴8s铁8s帖8s厅8t听8t烃8t汀8t廷8t停8t亭8t庭8t挺8t艇8t通8u桐8u酮8u瞳8u同8u铜8u彤8u童8u桶8u捅8u筒8u统8u痛8u偷8v投8v头8v透8v凸8w秃8w突8w图8w徒8w途8w涂8w屠8w土8w吐8w兔8w湍8x团8x推8y颓8y腿8y蜕8y褪8y退8y吞8z屯8z臀8z拖90托90脱90鸵90陀90驮90驼90椭90妥90拓8i唾90挖91哇91蛙91洼91娃91瓦91袜91歪92外92豌93弯93湾93玩93顽93丸93烷93完93碗93挽93晚93皖93惋93宛93婉93万93腕93汪94王94亡94枉94网94往94旺94望94忘94妄94威95巍95微95危95韦95违95桅95围95唯95惟95为95潍95维95苇95萎95委95伟95伪95尾95纬95未95蔚95味95畏95胃95喂95魏95位95渭95谓95尉95慰95卫95瘟96温96蚊96文96闻96纹96吻96稳96紊96问96嗡97翁97瓮97挝98蜗98涡98窝98我98斡98卧98握98沃98巫99呜99钨99乌99污99诬99屋99无99芜99梧99吾99吴99毋99武99五99捂99午99舞99伍99侮99坞99戊99雾99晤99物99勿99务99悟99误99昔9a熙9a析9a西9a硒9a矽9a晰9a嘻9a吸9a锡9a牺9a稀9a息9a希9a悉9a膝9a夕9a惜9a熄9a烯9a溪9a汐9a犀9a檄9a袭9a席9a习9a媳9a喜9a铣9a洗9a系9a隙9a戏9a细9a瞎9b虾9b匣9b霞9b辖9b暇9b峡9b侠9b狭9b下9b厦7r夏9b吓9b掀9c锨9c先9c仙9c鲜9c纤9c咸9c贤9c衔9c舷9c闲9c涎9c弦9c嫌9c显9c险9c现9c献9c县9c腺9c馅9c羡9c宪9c陷9c限9c线9c相9d厢9d镶9d香9d箱9d襄9d湘9d乡9d翔9d祥9d详9d想9d响9d享9d项9d巷9d橡9d像9d向9d象9d萧9e硝9e霄9e削9m哮9e嚣9e销9e消9e宵9e淆9e晓9e小9e孝9e校9e肖9e啸9e笑9e效9e楔9f些9f歇9f蝎9f鞋9f协9f挟9f携9f邪9f斜9f胁9f谐9f写9f械9f卸9f蟹9f懈9f泄9f泻9f谢9f屑9f薪9g芯9g锌9g欣9g辛9g新9g忻9g心9g信9g衅9g星9h腥9h猩9h惺9h兴9h刑9h型9h形9h邢9h行9h醒9h幸9h杏9h性9h姓9h兄9i凶9i胸9i匈9i汹9i雄9i熊9i休9j修9j羞9j朽9j嗅9j锈9j秀9j袖9j绣9j墟9k戌9k需9k虚9k嘘9k须9k徐9k许9k蓄9k酗9k叙9k旭9k序9k畜14恤9k絮9k婿9k绪9k续9k轩9l喧9l宣9l悬9l旋9l玄9l选9l癣9l眩9l绚9l靴9m薛9m学9m穴9m雪9m血9m勋9n熏9n循9n旬9n询9n寻9n驯9n巡9n殉9n汛9n训9n讯9n逊9n迅9n压9o押9o鸦9o鸭9o呀9o丫9o芽9o牙9o蚜9o崖9o衙9o涯9o雅9o哑9o亚9o讶9o焉9p咽9p阉9p烟9p淹9p盐9p严9p研9p蜒9p岩9p延9p言9p颜9p阎9p炎9p沿9p奄9p掩9p眼9p衍9p演9p艳9p堰9p燕9p厌9p砚9p雁9p唁9p彦9p焰9p宴9p谚9p验9p殃9q央9q鸯9q秧9q杨9q扬9q佯9q疡9q羊9q洋9q阳9q氧9q仰9q痒9q养9q样9q漾9q邀9r腰9r妖9r瑶9r摇9r尧9r遥9r窑9r谣9r姚9r咬9r舀9r药9r要9r耀9r椰9s噎9s耶9s爷9s野9s冶9s也9s页9s掖9s业9s叶9s曳9s腋9s夜9s液9s一9t壹9t医9t揖9t铱9t依9t伊9t衣9t颐9t夷9t遗9t移9t仪9t胰9t疑9t沂9t宜9t姨9t彝9t椅9t蚁9t倚9t已9t乙9t矣9t以9t艺9t抑9t易9t邑9t屹9t亿9t役9t臆9t逸9t肄9t疫9t亦9t裔9t意9t毅9t忆9t义9t益9t溢9t诣9t议9t谊9t译9t异9t翼9t翌9t绎9t茵9u荫9u因9u殷9u音9u阴9u姻9u吟9u银9u淫9u寅9u饮9u尹9u引9u隐9u印9u英9v樱9v婴9v鹰9v应9v缨9v莹9v萤9v营9v荧9v蝇9v迎9v赢9v盈9v影9v颖9v硬9v映9v哟9w拥9x佣9x臃9x痈9x庸9x雍9x踊9x蛹9x咏9x泳9x涌9x永9x恿9x勇9x用9x幽9y优9y悠9y忧9y尤9y由9y邮9y铀9y犹9y油9y游9y酉9y有9y友9y右9y佑9y釉9y诱9y又9y幼9y迂9z淤9z于9z盂9z榆9z虞9z愚9z舆9z余9z俞9z逾9z鱼9z愉9z渝9z渔9z隅9z予9z娱9z雨9z与9z屿9z禹9z宇9z语9z羽9z玉9z域9z芋9z郁9z吁9k遇9z喻9z峪9z御9z愈9z欲9z狱9z育9z誉9z浴9z寓9z裕9z预9z豫9z驭9z鸳a0渊a0冤a0元a0垣a0袁a0原a0援a0辕a0园a0员a0圆a0猿a0源a0缘a0远a0苑a0愿a0怨a0院a0曰a1约a1越a1跃a1钥9r岳a1粤a1月a1悦a1阅a1耘a2云a2郧a2匀a2陨a2允a2运a2蕴a2酝a2晕a2韵a2孕a2匝a3砸a3杂a3栽a4哉a4灾a4宰a4载a4再a4在a4咱a5攒a5暂a5赞a5赃a6脏a6葬a6遭a7糟a7凿a7藻a7枣a7早a7澡a7蚤a7躁a7噪a7造a7皂a7灶a7燥a7责a8择a8则a8泽a8贼a9怎aa增ab憎ab曾0s赠ab扎ac喳ac渣ac札ac轧9o铡ac闸ac眨ac栅ac榨ac咋a3乍ac炸ac诈ac摘ad斋ad宅ad窄ad债ad寨ad瞻ae毡ae詹ae粘ae沾ae盏ae斩ae辗ae崭ae展ae蘸ae栈ae占ae战ae站ae湛ae绽ae樟af章af彰af漳af张af掌af涨af杖af丈af帐af账af仗af胀af瘴af障af招ag昭ag找ag沼ag赵ag照ag罩ag兆ag肇ag召ag遮ah折ah哲ah蛰ah辙ah者ah锗ah蔗ah这ah浙ah珍ai斟ai真ai甄ai砧ai臻ai贞ai针ai侦ai枕ai疹ai诊ai震ai振ai镇ai阵ai蒸aj挣aj睁aj征aj狰aj争aj怔aj整aj拯aj正aj政aj帧ai症aj郑aj证aj芝ak枝ak支ak吱ak蜘ak知ak肢ak脂ak汁ak之ak织ak职ak直ak植ak殖ak执ak值ak侄ak址ak指ak止ak趾ak只ak旨ak纸ak志ak挚ak掷ak至ak致ak置ak帜ak峙ak制ak智ak秩ak稚ak质ak炙ak痔ak滞ak治ak窒ak中al盅al忠al钟al衷al终al种al肿al重al仲al众al舟am周am州am洲am诌am粥am轴am肘am帚am咒am皱am宙am昼am骤am珠an株an蛛an朱an猪an诸an诛an逐an竹an烛an煮an拄an瞩an嘱an主an著an柱an助an蛀an贮an铸an筑an住an注an祝an驻an抓ao爪ag拽ap专aq砖aq转aq撰aq赚aq篆aq桩ar庄ar装ar妆ar撞ar壮ar状ar椎as锥as追as赘as坠as缀as谆at准at捉au拙au卓au桌au琢b2茁au酌au啄au着ah灼au浊au兹av咨av资av姿av滋av淄av孜av紫av仔av籽av滓av子av自av渍av字av鬃aw棕aw踪aw宗aw综aw总aw纵aw邹ax走ax奏ax揍ax租ay足ay卒ay族ay祖ay诅ay阻ay组ay钻az纂az嘴b0醉b0最b0罪b0尊b1遵b1昨b2左b2佐b2柞ac做b2作b2坐b2座b2匕0d兀99孑3l孓3s尢94廾2n弋9t丐2f仃1u仄a8內5q兮9a刈9t勻a2卅7j夭9r廿5v弔1s戶38爻9r丕6i仞79冊0q卮ak叩44叨1n叵6o叱11叻4i弁0e朮82氐1q氾27疋6i丞10丟1v乩3g亙2l伉3x伕2d仳6i伋3g兇9i刎96刖a1吋1h吆9r吒ac囝3i圳ai圬99圯9t圩95夙8d妃29妁89忖1h汙99汍93汎27牝6m糸5a缶2c耒4j聿9z舛16艮2l阡6t佇an佗90佞60伽3h佔ae佝2o佈0k佚9t兌20別0g刪7t劬71呎11呃23吳99呂4w吶5k囪1c囫38圻6r壯ar夾3h妝ar妞61妣0d妍9p妤9z孚2d孛0a尬2e岐6r岑0r岌3g彷6d忸61忪8b抆96攸9y杞6r杓0f杗54沅a0決3s沐5j沌21汨5a沖12沒57汴0e沆30汶96沍38沔5b沘0d災a4牠8i甬9x禿8w肓3c見3i豕80貝0a車0y迆9t釆0e阱3n阪07阬42並0i亞9o來4e侃3w併0i佻8r侖4z佾9t侏an侑9y佺72兒25兕8a兩4o冽4q劾32劻49協9f卦2q卹9k呷9b咄22呱2p呶5o咚1w坩2g坼0y妾6w姍7t姊av妯am妳5l姒8a姅07屆3l岷5e岡2h岫9j岱1k帑8l庖6e弩64彿2d忝8q怏9q怵14怡9t怩5u怫2d怛1j戕6u戾4l拋6e拚6c拗04於9z昀a2昕9g昊31昇7z枋28東1w杳9r杷6a枇6i杵14枓1x杼an杪5c杲2i歿5h沱90泓36況49泗8a泱9q沬57泯5e泜ak泖55泠4s爭aj狀ar狎9b玨3s玟96玥a1甽ai疝7t祀8a秈9c穹6z竺an糾3p罔94羋5a肱2n肫at肴9r臥98臾9z芙2d芟7t芸a2芣2d芰3g芾29芷ak軋9o邸1q邶0a長af門58陂6i隹as亟3g俠9b俑9x侶4w俟6r係9a俚4l俎ay侷3q兗9p冑am剎7r剌4d剋40則a8勁3m匍6q卻73咦9t哂7y咪5a咫ak咻9j咩5d咧4q咿9t囿9y垠9u垓2f奕9t奐3b姘6m姣3k姪ak姦3i宥9y屍80峒1w帥84帟9t庠9d弈9t弭5a彥9p徇9n後37徉9q恆35恪3z拮3l斫au昱9z昤4s曷32柵7t柩3p枴2r柚9y枸2o枰6n柙9b柢1q柝90洌4q洶9i洹3b洧95洸2t洩9f洮8m洵9n洎3g洫9k炫9l為95炤ag爰a0牯2p牴1q狩81玷1r珀6o玳1k畎72畋8q疢0z疣9y皈2u盃0a盹21眇5c矜3m祆9c祉ak祇6r禺9z竽9z紂am紅36紀3g紉79紇32約a1紆9z羿9t耄55耑1z胥9k胄am胛3h胤9u胝ak舢7t苧60苣3q茉5h苒75苜5j苓4s茆55虻59虺3d觔3m計3g訂1u訃2d貞ai負2d赳3p軍3t軌2u迦3h迥3o迤9t迨1k郃32酊1u閂85韋95頁9s風2b飛29亳0j倌2s倣28倥43俸2b倩6t倖9h倆4m們58倀0w倨3q個2j俳6b倭98俾0d倫4z倉0o冥5f冢al凍1w剜93剛2h剝0j厝1i叟8c唷9w唔99員a0唧3g哽2m唏9a圄9z堉9z奘a6奚9a娑8h娛9z娓95娣1q娌4l娉6n孫8g屘53宮2n宸0z屐3g峽9b島1n崁3w峴9c師80庫45徑3n恙9q恣av恥11悚8b悌8p悅a1悖0a挈6w挾9f敉5a時80晉3m晏9p晅9l晁0x書82朕ai栩9k桀3l栘9t桁35氣6r氤9u涇3n涓3r浬4l涊5v浹3h浥9t涔0r烊9q烏99狹9b狽0a狷3r玆av珮6f珪2u珞50畝5j畚0b疳2g痂3h疸1l皰6e盍32砝26砥1q砭0e砠3q砟ac砲6e祕5a祐9y祠1b祗ak祚b2秣5h窈9r紡28紗7r紋96純19紐61紕6i級3g紜a2納5k紙ak紛2a罟2p耆6r胱2t脅9f胭9p胴1w脈52胼6j臬5y舐80舫28舨07芻14荊3n茴3d荏79茲av茗5f荀9n茱an荃72虔6t蚪1x蚓9u蚩11蚣2n袂57衽79衹ak記3g訐3l討8m訌36訕7t訊9n託90訓9n訖6r訏9k訑9t豈6r財0m貢2n軒9l軔79軏a1迺5l迴3d逅37邕9x郢9v釘1u針ai釗ag釙6o閃7t陣ai陝7t陘9h陞7z隻ak飢3g馬51鬥1x鬲2j偺a3偽95偃9p偌7i偉95偎95偕9f偵ai側0q倏82偯9t偭5b務99動1w匐2d匏6e區71匾0e參0n啞9o啖1l問96啕8m唸5v啜15啣9c唳4l啁ag啗1l國2w圉9z堅3i堊23埤6i執ak夠2o婁4v婦2d婀23娼0w婢0d婊0f專aq將3j屜8p屝29崆43崛3s崢aj崑4b崙4z崤9e崧8b崗2h帶1k帳af帷95庵02庾9z張af強6u彗3d彫1s徙9a從1c徠4e徜0w悴1g悽6r悻9h悵0w惘94惆13惚38惇21戛3h扈38捲3r捱01掃7n掛2q捫58掄4z掙aj採0m掬3q捩4q捨7w捺5k敗06啟6r敘9k敕11敔9z斛38斬ae旌3n旎5u晝am晞9a勗9k梓av梵27桿2g梱4b梃8t棄6r梔ak條8r梟9e梡3e梂70殺7r毬70氫6y涼4o淙1c淺6t淇6r涮85淞8b淵a0淅9a淒6r渚an淚4j淪4z淨3n涿au淦2g牽6t猓2w猙aj琊9o現9c琍4l瓠38產0v畢0d異9t痍9t皎3k眾al眸5i硃an硎9h窕8r笠4l笙7z笞11笮a8絆07絃9c統8u紮a3紹7v紼2d絀14細9a紳7y組ay終al紲9f紱2d缽0j翎4s習9a耜8a聆4s脣19脫90脩9j脰1x脤7y舂12莞2s莘7y荸0d莢3h莖3n莒3q莊ar莓57莠9y荻1q荼8w莧9c處14蚶2z蛄2p蚵32蚱ac蚯70蛉4s術82袞2v袈3h覓5a規2u訪28訝9o訣3s訥5p許9k設7w訟8b訛23訢9g豉11豚8z販27責a8貫2s貨3f貪8k貧6m赧5m趺2d軛23軟7f這ah逍9e連4n逕3n逖8p釵0u釦44釣1s釧16釭2h釩27閉0d陳0z陸4w陰9u陴6i陬ax雩9z頂1u頃6y魚9z鳥5x鹵4w麥52傢3h備0a傑3l傖0o傘7l傚9e凱3v剴3v創17勞4h勝7z勛9n厥3s啻11喪7m喔68喋1t喃5m單1l喟4a喲9w喚3b喬6v喱4l啾3p喫11喙3d圍95堯9r場0w報09堝2w堠37壺38婷8t媛a0媧91孳av孱0v尋9n嵐4f崴92嵇3g巽9n幀aj幃95幾3g廁0q廂9d廄3p弼0d復2d徨3c惡23悶58愜6w愣4k愕23惻0q惴as惱5o愎0d愀6v愒3v戟3g扉29揀3i揆4a揮3d換3b摒0i揚9q揹0a斐29晷2u棗a7棟1w棧ae棹ag棲6r棣1q楮14棻2a欽6x殘0n殼3z氬9o湔3i渲9l湧9x湊1d渥98減3i湮9p渦98湯8l測0q渾3e渙3b湎5b湣5e湄57湲a0湩1w湟3c無99焜4b犄3g猶9y猥95琺26琪6r琥38琯2s琛0z琦6r琨4b甦8d畫39痣ak痙3n痠8e發26皓31皴1h盜1n睏4b硯9p稈2g稅87筆0d筍8g絞3k結3l絨7c絕3s絲8a絡50給2k絢9l絰1t絳3j翕9a耋1t聒2w肅8d腎7y脹af腌9p腓29腴9z萃1g菸9p菅3i萋6r菁3n華39菴02萊4e菰2p菽82萸9z萇0w菔2d菟8w虛9k蛟3k蛭ak蛐71蛞4c覃8k視80註an詠9x評6n詞1b証aj詁2p詔ag詛ay詐ac詆1q訴8d診ai訶32詖0d貂1s貯an貼8s貳25貽9t賁0d費29賀32貴2u買52貶0e貿55貸1k跎90跚7t跛0j跆8j軻3z軸am軼9t逵4a週am進3m逶95郵9y鄉9d郾9p鈔0x鈕61鈣2f鈉5k鈞3t鈍21鈐6t鈇2d鈑07閔5e閏7h開3v閑9c間3i閒9c閎36隊20階3l陽9q隍3c陲18隄1q雯96雲a2韌79項9d順88須9k飧8g飪79飯27飩8z飲9u飭11馮2b馭9z黃3c亂4x傭9x債ad傳16僅3m傾6y傷7u傯aw僇4w剷0v剽6k勦0x勢80勣3g匯3d嗟3l嗨2y嗦8h嗎51嗇7o嗑3z嗤11嗯5t嗚99嗆6u嗥31嗉8d園a0圓a0塗8w塚al塭96塊47塢99塒80塋9v奧04媾2o媽51媼04媲6i嵩8b嵯1i幹2g廈7r弒80彙3d徬6d愛01慄4l慍a2愾3v愴17愍5e愆6t愷3v戡3w戢3g搾ac損8g搶6u搖9r搗1n搆2o暉3d暈a2暄9l暘9q暍9s會3d業9s楠5m極3g楊9q楨ai楫3g楓2b楹9v楝4n楣57楛38歲8f毀3d毓9z毽3i滂6d溝2o滅5d溥6q溘3z溼80溫96準at滄0o溧4l溴9j煙9p煩27煉4n煜9z煬9q煦9k煥3b煆9b煨95煖65爺9s牒1t猷9y獅80瑯4g瑕9b瑁55琿3e瑙5o瑛9v瑜9z當1m瘀9z痲51痱29痺0d痿95痳4r盞ae睞4e睪9t睜aj睥6i睨5u睢8f碓20硿43祺6r祿4w萬93稜4k稔79稟0i稞3z窠3z節3l筠a2筮80筧3i粵a1經3n絹3r綑4b綁08綏8f絛8m義9t羨9c聖7z腱3i腸0w腳3k腫al腦5o葷3e萱9l葦95葉9s萼23萵98葩6a葭3h葆09虜4w號31蜓8t蜈99蜇ah蛻8y蜃7y蜆9c蜊4l裟7r補0k裘70裝ar裡4l裊5x裒6p覜8r詫0t該2f詳9d試80詩80詰3l誇46詼3d詣9t誠10話39誅an詭2u詢9n詮72詬2o詻23訾av詨9e貊5h賊a9資av賈3h賄3d貲av賃4r賂4w賅2f跡3g跤3k跦an較3k載a4軾80輊ak農62運a2遊9y達1j違95遐9b過2w遑3c鄒ax鄗31酩5f鈷2p鉗6t鈸0j鈽0k鉀3h鈾9y鉛6t鉋09鉤2o鉑0j鈴4s鉉9l鉍0d鉅3q鈹6i鈿8q鉚55閘ac隕a2雋3r雉ak雊2o電1r預9z頑93頓21頊9k頒07頌8b飼8a飴9t飽09飾80馳11馱90馴9n髡4b鳩3p麂3g僮8u僥3k僖9a僭3i僕6q僑6v僱2p僎aq僩9c劃39劂3s匱2u厭9p嗾8c嘀1q嘗0w嘔69嘆8k嘍4v嗷04嘖a8嘟1y嘈0p嘐9e嗶0d團8x圖8w塵0z塾82墊1r塹6t塽86壽81夥3f夢59夤9u奪22奩4n嫦0w嫗9z嫖6k嫘4j嫣9p寧60實80寢6x寤99對20屢4w嶄ae嶇71幛af幣0d幗2w幔53彆0g徹0y慇9u態8j慣2s慟8u慚0n慘0n慵9x摟4v摺ah摑2r搴6t摭ak摻0n旖9t暢0w暨3g暝5f榕7c槁2i榮7c槓2h構2o榛ai榻8i榫8g槍6u榭9f槌18榦2g槃6c榣9r氳a2滾2v漩9l漬av漢2z滿53滯ak漸3i漲af漣4n漕0p漯50漪9t滬38漁9z滲7y滌1q滷4w熒9v爾25犒3y犖50獄9z獐af瑤9r瑣8h瑪51瑭8l瘧66瘍9q瘋2b瘉9z瘓3b盡3m監3i睽4a睿7g碩89碣3l禎ai禍3f種al稱10窪91窩98箋3i筵9p箝6t箏aj箸an箇2j箄0d粽aw綻ae綰93綜aw綽1a綾4s綠4w緊3m綴as網94綱2h綺6r綢13綿5b綵0m綸4z維95緒9k緇av綬81罰26翡29聞96膈2j膂4w臧a6臺8j與9z艋59蒿31蓆9a蒞4l蓋2f蓀8g蓓0a蒐8c蒼0o蓊97蜿93蜻6y蜢59蜥9a蜴9t蝕80蜷72蜩8r製ak裨0d褚14裯13誦8b誌ak語9z誣99認79誡3l誤99說89誥2i誨3d誘9y誑49誚6v誧0k貍4l賓0h賑ai賒7w趙ag趕2g跼3q輔2d輒ah輕6y輓93遠a0遘2o遜9n遙9r遞1q遢8i遝8i遛4t鄘9x鄞9u酴8w鉸3k銀9u銅8u銘5f銖an鉻2j銓72銜9c銨02鉼0i銑9c閡01閨2u閩5e閣2j閥26閤2j際3g雒50靼1j鞅9q頗6o領4s颯7j颱8j餃3k餅0i餌25餉9d駁0j骯03骰8v髦55鳴5f鳶a0鳳2b麼56齊6r億9t儀9t價3h儂62儈47儉3i儅1m凜4r劇3q劉4t劍3i劊2u勰9f厲4l嘮4h嘹4p嘩39噓9k噗6q噴6g嘯9e嘰3g墀11墳2a墜as墮22墦27奭80嬉9a嫻9c嬋0v嫵99嬌3k嬈77寮4p寬48審7y寫9f層0s嶝1p嶔6x幟ak幡27廢29廚14廟5c廝8a廣2t廠0w彈1l徵ak慶6y慮4w慝8n憂9y慼6r慫8b慾9z憧12憐4n憫5e憬3n憚1l憤2a憔6v憮99摯ak撲6q撈4h撐10撥0j撓5o撫2d撚5v撙b1撢1l撳6x敵1q數82暫a5暱5u樣9q槨2w樁ar樞82標0f樓4v槳3j樂4i樅1c槭6r樑4o歐69歎8k殤7u毆69漿3j潼8u潑6o潔3l澆3k潛6t潸7t潺0v潰4a潤7h澗3i滕8o潯9n潠9n潟9a熱78熨a2牖9y犛55獎3j獗3s瑩9v璋af瑾3m璀1g畿3g瘠3g瘡17瘢07皚01皺am盤6c瞇5a瞌3z瞑5f瞋0z確73碼51穀2p稷3g窯9r窮6z範27箴ai篁3c箠18篌37締1q練4n緯95緻ak緘3i緬5b緝3g編0e緣a0線9c緞1z緩3b綞22緙3z緲5c緹8p罵51罷05羯3l翩6j耦69膠3k膚2d蓮4n蔭9u蔣3j蔔0j蔥1c蓿9k蔆4s螂4g蝠2d蝦9b蝸98蝨80蝙0e蝌3z蝓9z衛95衝12複2d褓09褕9z褊0e誼9t諒4o談8k諄at誕1l請6y諸an課3z諉95諂0v調1s誰87論4z諍aj誶8f誹29諛9z豎82豬an賠6f賞7u賦2d賤3i賬af賭1y賢9c賣52賜1b質ak賡2m赭ah踫6h踐3i踝3a踟11踡72輝3d輛4o輟1a輩0a輦5v輪4z輜av輞94輥2v適80遨04遷6t鄰4r鄭aj鄧1p鄱6o醃9p鋅9g銻8p銷9e鋪6q銬3y鋤14鋁4w銳7g銼1i鋒2b鋇0a鋰4l銲2z閭4w閱a1霆8t鞏2n頡9f頫2d頜32颳2q養9q餓23餒5q餘9z駝90駐an駟8a駛80駑64駕3h駒3q駙2d骷45髮26髯75鬧5o魅57魷9y魯4w鴆ai鴉9o鴃3s麩2d麾3d齒11儘3m儔13儐0h儕0u冪5a劑3g劓9t勳9n噙6x噫9t噹1m噩23噤3m噸21噥62噱9m噯01噢68墾41壇8k壅9x奮2a嬝5x嬴9v學9m寰3b導1n彊3j憲9c憑6n憩6r憊0a懍4r憶9t戰ae擁9x擋1m撻8i據3q擄4w擇a8撿3i擔1l撾98曆4l曉9e暹9c曄9s曇8k暸4p樽b1樸6q樺39橫35橘3q樹82橄2g橢90橋6v樵6v機3g橈77歙7w歷4l氅0w濂4n澱1r濃62澤a8濁au澧4l澹1l澶0v澦9z澠5b澴3b熾11燉21燐4r燒7v燈1p熹9a燙8l燜58燄9p獨1y璜3c璣3g璘4r璟3n璞6q甌69甍59瘺4v盧4w盥2s瞠10瞞53瞟6k磚aq磬6y磧6r禦9z積3g穎9v穌8d穋4w窺4a簑8h築an篤1y篛7i篩7s篦0d縊9t縑3i縈9v縛2d縣9c縞2i縝0z縉3m縐am罹4l羲9a翮32耨63膩5u興9h艙0o蕙3d蕈9n蕨3s蕩1m蕃0j蕭9e蕪99蕞b0螃6d螞51螢9v褲45褫11褡1j親6x覦9z諦1q諺9p諫3i諱3d謀5i諜1t諧9f諮av諾67謁9s謂95諷2b諭9z諳02諶0z諼9l豭3h貓55賴4e踱22踴9x蹂7d踹15踵al輻2d輯3g輸82輳1d辦07遴4r選9l遲11遼4p遺9t鄴9s錠1u錶0f鋸3q錳59錯1i錢6t鋼2h錫9a錄4w錚aj錐as錦3m錡6r錕4b錮2p錙av閻9p隨8f險9c霎7r霑ae霏29靜3n靦8q頰3h頸3n頻6m頷2z頭8v頹8y頤9t館2s餞3i餛3e餡9c餚9r駭2y駢6j駱50骼2j髻3g髭av鬨36鮑09鴕90鴣2p鴦9q鴨9o鴒4s鴛a0龍4u龜2u優9y償0w儲14勵4l嚀60嚐0w嚅7e嚇9b壓9o壑32壎9n嬰9v嬪6m嬤51尷2g屨3q嶼9z嶺4s嶽a1嶸7c幫08彌5a應9v懇41懋55戲9a擊3g擘0j擠3g擰60擬5u擱2j擢au擭98斂4n斃0d曖01檔1m檢3i檜2u櫛ak檣6u橾82檗0j檐9p檠6y歜14殮4n毚0v氈ae濘60濱0h濟3g濠31濛59濤8m濫4f濯au澀7o濬3t濡7e濩3f濕80濮6q濰95燧8f營9v燮9f燦0n燭an燬3d燴3d燠9z牆6u獰60獲3f璩71環3b璦01璨0n癆4h療4p盪1m瞰3w瞭4p矯3k磴1p磯3g禧9a禪0v簍4v篾5d簌8d篠9e糞2a糢5h糝7l縮8h績3g繆5i縷4w縲4j繃0c縫2b總aw縱aw繅7n縴6t縹6k繈6u縵53縿7t縯9p罄6y翳9t聱04聲7z聰1c聯4n聳8b膺9v膿62膽1l臉4n膾47臨4r舉3q艱3i薜0d薑3j薔6u薇95薨36薊3g虧4a蟀84蟑af螳8l蟒54蟆51螫80螻4v蟈2w蟋9a褻9f褶ah褸4w褽95覬3g謎5a謗08謙6t講3j謊3c謠9r謝9f謄8o謐5a谿9a豳0h賺aq賽7k購2o賸7z賻2d趨71蹉1i蹊6r轄9b輾ae轂2p轅a0輿9z遽3q還2y邁52邂9f鄹ax醣8l醞a2醜13鍍1y鎂57錨55鍵3i鍊4n鍥6w鍋2w錘18鍾al鍬6v鍛1z鍰3b鍚9q鍔23闊4c闋73闌4f闈95闆07隱9u隸4l雖8f韓2z顆3z颶3q餵95騁10駿3t鮮9c鮫3k鮪95鮭2u鴻36鴿2j麋5a黏5v點1r黜14黝9y黛1k鼾2z齋ad叢1c嚕4w嚮9d壙49壘4j嬸7y懣58擴4c擲ak擾77攆5v擺06擻8c擷9f斷1z曜9r朦59檳0h櫃2u檻3w檸60櫂ag檮8m檯8j歟9z歸2u殯0h瀉9f瀋7y濾4w瀆1y濺3i瀏4t燻9n燼3m燾1n燸7e獷2t獵4q璧0d璿9l甕97癖6i癘4l癒9z瞽2p瞿71瞼3i礎14禮4l穡7o穢3d穠62竄1f竅6v簫9e簪a5簞1l簣4a簡3i糧4o織ak繕7t繞77繚4p繡9j繒ab繙27罈8k翹6v職ak聶5y臍6r臏0h舊3p薩7j藍4f薰9n薺3g薹8j薦3i蟯5o蟬0v蟲12蟠6c覲3m觴7u謨5h謹3m謬5g謫ah豐2b贅as蹙1e蹣6c蹤aw蹟3g蹕0d軀71轉aq轍ah邇25邃8f邈5c醫9t醬3j釐9a鎔7c鎊08鎖8h鎢99鎳5y鎮ai鎬31鎰9t鎘4l鎚18鎗6u闔32闖17闐8q闕73離4l雜a3雙86雛14雞3g霤4t鞣7d鞦70韹3c額23顏9p題8p顎23顓aq颺9q餾4t餿8c餽4a餮8s馥2d騎6r髁3z鬆8b魎4o魍94鯊7r鯉4l鯽a9鯈8r鯀2v鵑3r鵝23鵠38黠9b鼕1w鼬9y儳0v嚥9p壞3a壟4u壢4l寵12龐6d廬4w懲10懷3a懶4f懵59攏4u曠49櫥14櫝1y櫚4w櫓4w瀛9v瀟9e瀨4e瀚2z瀝4l瀕0h瀘4w爍89牘1y犢1y獸81獺8i璽9a瓊6z疇13癟0g癡11矇59礙01禱1n穫3f穩96簾4n簸0j簽6t簷9p籀am繫9a繭3i繹9t繩7z繪3d羅50繳3k羶7t羸4j臘4d藝9t藪8c藥9r藷82蟻9t蠅9v蠍9f蟾0v襠1m襖04襞0d譁39譜6q識80證aj譚8k譎3s譏3g譆9a譙6v贈ab贊a5蹼6q蹶3s蹺6v蹴1e轔4r轎3k辭1b邊0e邋4d醱26醮3k鏡3n鏑1q鏟0v鏃ay鏈4n鏜8l鏝53鏖04鏢0f鏍50鏘6u鏤4v鏗42鏨a5關2s隴4u難5m霪9u霧99韜8m韻a2類4j願a0顛1r颼8c饅53饉3m騖99騙6j鬍38鯨3n鯧0w鯖aj鯛1s鶉19鵡99鵲73鵪02鵬6h麒6r麗4l麴71勸72嚨4u嚶9v嚴9p孀86孃5w寶09巉0v懸9l懺0v攔4f攙0v曦9a朧4u櫬0z瀾4f瀰5a瀲4n爐4w獻9c瓏4u癢9q癥aj礦49礪4l礬27礫4l竇1x競3n籌13籃4f糰8x辮0e繽0h繼3g罌9v臚4w艦3i藹01藺4r蘆4w蘋6n蘇8d蘊a2蠔31襤4f覺3s觸14議9t譯9t譟a7譫ae贏9v贍7t躉21躅an躂1j醴4l釋80鐘al鐃5o鏽9j闡0v霰9c飄6k饒77饑3g馨9g騫6t騰8o騷7n騵a0鰓7k鰍70鹹9c麵5b黨1m鼯99齟3q齣14齡4s儷4l儸50囁5y囀aq囂9e夔4a屬82懼3q懾7w攝7w攜9f斕4f曩5n櫻9v欄4f櫺4s殲3i爛4f犧9a瓖9d瓔9v癩4e矓4u籐8o纏0v續9k羼0v蘗0j蘭4f蘚9c蠣4l蠡4l蠟4d襪91襬06覽4f譴6t護38譽9z贓a6躊13躍a1躋3g轟36辯0e醺9n鐮4n鐳4j鐵8s鐺1m鐸22鐲au鐫3r闢6i響9d顧2p顥31饗9d驅71驃0f驀5h騾50髏4v魑11鰭6r鰥2s鶯9v鶴32鷂9r鶸7i麝7w黯02鼙6i齜0u齦41齧5y儼9p儻8l囈9t囉50孿4x巔1r巒4x彎93懿9t攤8k權72歡3b灑7j灘8k玀50疊1t癮9u癬9l禳76籠4u籟4e聾4u聽8t臟a6襲9a襯0z觼3s讀1y贖82贗9p躑ak躓ak轡6f酈4l鑄an鑑3i鑒3i霽3g霾52韃1j韁3j顫0v饕8m驕3k驍9e髒a6鬚9k鱉0g鰱4n鰾0f鰻53鷓ah鷗69鼴9p齬9z齪1a龔2n囌8d巖9p戀4n攣4x攪3k曬7s欐4l瓚a5竊6w籤6t籣4f籥a1纓9v纖9c纔0m臢a3蘿50蠱2p變0e邐4l邏50鑣0f鑠89鑤09靨9s顯9c饜9p驚3n驛9t驗9p體8p髑1y鱔7t鱗4r鱖2u鷥8a麟4r黴57囑an壩05攬4f灞05癱8k癲1r羈3g蠶0n蠹1y衢71讓76讒0v讖0z艷9p贛2g釀5w鑪4w靂4l靈4s靄01韆6t顰6m驟am鬢0h魘9p鱟37鷹9v鷺4w鹼3i鹽9p鼇04齷98齲71廳8t欖4f灣93籬4l籮50蠻53觀2s躡5y釁9g鑲9d鑰9r顱4w饞0v髖48鬣4q黌36灤4x矚an讚a5鑷5y韉3i驢4w驥3g纜4f讜1m躪4r釅9p鑽az鑾4x鑼50鱷23鱸4w黷1y豔9p鑿a7鸚9v爨1f驪4l鬱9z鸛2s鸞4x籲9z';
   var PY = null;
+  // Kanji giapponesi comuni: letture on/kun in Hepburn (senza segni di lunga). Tabella ridotta
+  // per il matching cross-script di titoli come 白日 -> hakujitsu. Formato: kanji + letture separate
+  // da '/', voci separate da '|', on'yomi prima di kun'yomi. I kanji assenti usano il pinyin.
+  var JP_DATA = '一ichi/itsu/hito|二ni/futa|三san/mi|四shi/yon|五go/itsu|六roku/mu|七shichi/nana|八hachi|九kyuu/ku|十juu/to|百hyaku/momo|千sen/chi|万man|億oku|零rei|半han/naka|数suu/kazu|何ka/nani|毎mai|円en/maru|分fun/bun/wakare|時ji/toki|間kan/ma/aida|年nen/toshi|月gatsu/getsu/tsuki|日nichi/jitsu/hi/ka|火ka/hi|水sui/mizu|木moku/ki|金kin/kane|土do/tsuchi|曜yoo|週shuu|朝choo/asa|昼chuu/hiru|夜ya/yoru|今kon/ima|昨saku|明mei/aka|暗an/kura|春shun/haru|夏ka/natsu|秋shuu/aki|冬too/fuyu|山san/yama|川sen/kawa|海kai/umi|空kuu/sora|天ten|地chi|気ki|風fuu/kaze|雨u/ame|雪setsu/yuki|雲un/kumo|星sei/hoshi|光koo/hikari|音on/oto/ne|色shoku/iro|花ka/hana|草soo/kusa|森shin/mori|林rin/hayashi|石seki/ishi|島too/shima|谷koku/tani|野ya/no|原gen/hara|田den/ta|村son/mura|町choo/machi|都to/miyako|京kyoo/kei|東too/higashi|西sei/nishi|南nan/minami|北hoku/kita|中chuu/naka|外gai/soto|内nai/uchi|上joo/ue|下ka/shita|左sa/hidari|右u/migi|前zen/mae|後go/ato|奥oo/oku|辺hen/atari|道doo/michi|路ro|駅eki|車sha/kuruma|船sen/fune|港koo/minato|橋kyoo/hashi|街gai/machi|市shi/ichi|区ku|県ken|国koku/kuni|人jin/hito|男dan/otoko|女jo/onna|子shi/ko|父fu/chichi|母bo/haha|兄kei/ani|弟tei/otoo|姉shi/ane|妹mai/imooto|友yuu/tomo|名mei/na|生sei/i|死shi|命mei/inochi|心shin/kokoro|体tai/karada|手shu/te|足soku/ashi|目moku/me|耳ji/mimi|口koo/kuchi|顔gan/kao|声sei/koe|頭too/atama|髪hatsu/kami|涙rui/namida|血ketsu/chi|胸kyoo/mune|指shi/yubi|愛ai|恋ren/koi|情joo|夢mu/yume|願gan|思shi/omo|想soo|幸koo/shiawa|福fuku|悲hi/kanashi|苦ku/niga|痛tsuu/ita|喜ki/yoroko|楽raku/tano|怒do/ika|哀ai|笑shoo/wara/emi|泣kyuu/na|歌ka/uta|舞bu/mai|語go|話wa|言gen/i/koto|聞bun/ki|見ken/mi|知chi|忘boo/wasure|覚kaku/obo|感kan|考koo/kanga|教kyoo/oshi|習shuu/nara|学gaku/mana|校koo|行koo/i|来rai/ku|帰ki/kae|出shutsu/de|入nyuu/iri|立ritsu/tatsu|起ki/o|歩ho/aru|走soo/hashir|飛hi/tob|書sho/kak|読doku/yom|買bai/kau|売mai/u|待tai/machi|会kai/ai|合goo/awa|開kai/ake|閉hei/to|終shuu/owari|始shi/haji|続zoku/tsuzu|止shi/tom|動doo/ugo|変hen/ka|化ka|同doo/ona|違i/chiga|通tsuu|届todo|戻modor|残zan/noko|消shoo/ki|大dai/oo|小shoo/chii|高koo/taka|低tei/hiku|長choo/naga|短tan/mijika|新shin/atara|古ko/furu|多ta/oo|少shoo/suku|早soo/haya|速soku/haya|遅chi/oso|強kyoo/tsuyo|弱jaku/yowa|白haku/shiro|黒koku/kuro|赤seki/aka|青sei/ao|黄koo/ki|緑ryoku/midori|銀gin|鉄tetsu|広koo/hiro|狭kyoo/sema|深shin/fuka|浅sen/asa|重juu/om|軽kei/karu|細sai/koma|太tai/futo|美bi/utsu|好koo/su|良ryoo/yo|悪aku/waru|真shin/ma|本hon/moto|当too/ata|全zen|正sei/tada|若jaku/waka|老roo/oi|私shi/watashi|僕boku|君kun/kimi|彼kare|誰dare|物mono|事koto|所sho/tokoro|場joo/ba|為tame|者sha/mono|方hoo/kata|力ryoku/chikara|桜oo/sakura|梅bai/ume|鳥choo/tori|犬ken/inu|猫byoo/neko|魚gyo/sakana|虫chuu/mushi|馬ba/uma|牛gyuu/ushi|羊yoo/hitsuji|紅koo/beni|紫shi/murasaki|粉fun/ko|祭sai/matsuri|神shin/kami|寺ji/tera|社sha|城joo|姫ki/hime|唄ba/uta|詩shi|絵kai/e|画ga|映ei|進shin/susu|退tai|遠en/too|近kin/chika|側soku/kawa|隣rin/tonari|過ka/sugi|去kyo/ko|永ei|約yaku';
+  // Composti comuni con lettura irregolare (match prima della lettura per singolo kanji).
+  var JP_WORDS = {
+    '日本':'nihon','本当':'hontoo','今日':'kyoo','明日':'ashita','昨日':'kinoo','今年':'kotoshi',
+    '一緒':'issho','大人':'otona','一人':'hitori','二人':'futari','一日':'tsuitachi','花火':'hanabi',
+    '時間':'jikan','世界':'sekai'
+  };
+  var JP = null;
+  function jpMap() {
+    if (JP) return JP;
+    JP = {};
+    JP_DATA.split('|').forEach(function (e) { if (e.length > 1) JP[e.charAt(0)] = e.slice(1).split('/'); });
+    return JP;
+  }
+  var JP_MAX = 12;
+  // Candidati di romanizzazione: il pinyin resta il primo; poi combinazioni delle letture
+  // giapponesi dei kanji (on prima di kun), fermate a JP_MAX stringhe.
+  function variants(value) {
+    var s = String(value == null ? '' : value);
+    try { if (typeof s.normalize === 'function') s = s.normalize('NFKC'); } catch (ignored) {}
+    s = s.toLowerCase().replace(/[\u30a1-\u30f6]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0x60); });
+    var base = romanize(value), map = jpMap(), parts = [], i = 0;
+    while (i < s.length) {
+      var word = s.slice(i, i + 2);
+      if (JP_WORDS[word] !== undefined) { parts.push([JP_WORDS[word]]); i += 2; continue; }
+      var c = s.charAt(i);
+      if (c >= '\u4e00' && c <= '\u9fff' && map[c]) { parts.push(map[c]); i++; continue; }
+      var j = i;
+      while (j < s.length) {
+        var cj = s.charAt(j);
+        if (cj >= '\u4e00' && cj <= '\u9fff' && map[cj]) break;
+        if (j + 1 < s.length && JP_WORDS[s.slice(j, j + 2)] !== undefined) break;
+        j++;
+      }
+      parts.push([romanize(s.slice(i, j))]);
+      i = j;
+    }
+    var out = [base], seen = {};
+    if (base) seen[base] = 1;
+    function walk(idx, acc) {
+      if (out.length >= JP_MAX) return;
+      if (idx === parts.length) {
+        if (acc && !seen[acc]) { seen[acc] = 1; out.push(acc); }
+        return;
+      }
+      var alts = parts[idx];
+      for (var k = 0; k < alts.length && out.length < JP_MAX; k++) walk(idx + 1, acc + alts[k]);
+    }
+    walk(0, '');
+    return out;
+  }
   function pinyin() {
     if (PY) return PY;
     PY = {};
@@ -147,7 +201,7 @@ var NC_TRANSLIT = (function () {
   }
   var NATIVE_ROMAN = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/;
   function hasNative(value) { return NATIVE_ROMAN.test(String(value == null ? '' : value)); }
-  return { romanize: romanize, hasNative: hasNative };
+  return { romanize: romanize, variants: variants, hasNative: hasNative };
 })();
 
 var NC_JIOSAAVN = (function(){
@@ -1253,12 +1307,16 @@ var NALIVY_CORE_MATCH = (function () {
         var c = nameTokens(C[j]).join(' ');
         if (!c) continue;
         var s = artistNameSim(w, c);
-        // Cross-script: pinyin (cinese), cirillico, kana -> latin.
+        // Cross-script: pinyin (cinese), cirillico, kana, hangul, kanji (letture on/kun) -> latin.
         if (NC_TRANSLIT.hasNative(w + c)) {
-          var rw = NC_TRANSLIT.romanize(w), rc = NC_TRANSLIT.romanize(c);
-          if (rw && rc) {
-            var rs = rw === rc ? 1 : artistNameSim(rw, rc);
-            if (rs > s) s = rs;
+          var rws = NC_TRANSLIT.variants(w), rcs = NC_TRANSLIT.variants(c), vi, vj, rs;
+          for (vi = 0; vi < rws.length; vi++) {
+            if (!rws[vi]) continue;
+            for (vj = 0; vj < rcs.length; vj++) {
+              if (!rcs[vj]) continue;
+              rs = rws[vi] === rcs[vj] ? 1 : artistNameSim(rws[vi], rcs[vj]);
+              if (rs > s) s = rs;
+            }
           }
         }
         if (s > best) best = s;
@@ -1281,10 +1339,17 @@ var NALIVY_CORE_MATCH = (function () {
     var wantTitle = String(track.title), candTitle = String(cand.title);
     var wc = cleanTitle(wantTitle), cc = cleanTitle(candTitle);
     var tSim = titleSim(wc, cc);
-    // Cross-script: pinyin (cinese), cirillico, kana -> latin.
+    // Cross-script: pinyin (cinese), cirillico, kana, hangul, kanji (letture on/kun) -> latin.
     if (tSim < 0.80 && NC_TRANSLIT.hasNative(wc + cc)) {
-      var rw = NC_TRANSLIT.romanize(wc), rc = NC_TRANSLIT.romanize(cc);
-      if (rw && rc) tSim = Math.max(tSim, rw === rc ? 1 : titleSim(rw, rc));
+      var rws = NC_TRANSLIT.variants(wc), rcs = NC_TRANSLIT.variants(cc), vi, vj, ts;
+      for (vi = 0; vi < rws.length; vi++) {
+        if (!rws[vi]) continue;
+        for (vj = 0; vj < rcs.length; vj++) {
+          if (!rcs[vj]) continue;
+          ts = rws[vi] === rcs[vj] ? 1 : titleSim(rws[vi], rcs[vj]);
+          if (ts > tSim) tSim = ts;
+        }
+      }
     }
     if (tSim < 0.80) return null;
     // Without a wanted artist there is nothing to compare: stay neutral instead of guessing.
@@ -1688,11 +1753,17 @@ var NC_YTM = (function () {
     function crossScript(a, b) {
         var lo = function (s) { return /^[a-z0-9]*$/.test(letters(s)); };
         if (lo(a) !== lo(b)) return true;
-        // ローマ字フォールバック: 両辺のローマ字形が完全一致なら cross-script 扱い。
-        // カナ・漢字・キリルのいずれかを含む場合のみ適用 (ラテン同士の誤昇格を避ける)。
-        var nativeScript = NC_TRANSLIT.hasNative(String(a) + String(b));
-        var ra = romanize(a), rb = romanize(b);
-        return !!(nativeScript && ra && rb && ra.length >= 3 && ra === rb);
+        // ローマ字フォールバック: 両辺のローマ字形(カナ・漢字の読み・キリル等)が完全一致なら
+        // cross-script 扱い。カナ・漢字・キリル等を含む場合のみ適用 (ラテン同士の誤昇格を避ける)。
+        if (!NC_TRANSLIT.hasNative(String(a) + String(b))) return false;
+        var ra = NC_TRANSLIT.variants(a), rb = NC_TRANSLIT.variants(b), i, j;
+        for (i = 0; i < ra.length; i++) {
+            if (!ra[i] || ra[i].length < 3) continue;
+            for (j = 0; j < rb.length; j++) {
+                if (ra[i] === rb[j]) return true;
+            }
+        }
+        return false;
     }
     // 非ラテン字(起源市場の文字)の有無。ギリシャ・キリル・アラビア等からCJK・ハングルまで。
     var NATIVE = /[\u0300-\u1fff\u3000-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
@@ -1815,12 +1886,19 @@ var NC_YTM = (function () {
         if (!wanted || !got) return null;
         var zh = languageOf(track) === 'zh';
         var titleScore = similarity(got, wanted);
-        // Romanizzazione cross-script: pinyin, cirillico e kana contro titoli latini.
+        // Romanizzazione cross-script: pinyin, cirillico, kana, hangul e kanji contro titoli latini.
         if (NC_TRANSLIT.hasNative(wanted + got)) {
-            var rw = romanize(wanted), rg = romanize(got);
-            if (rw && rg) {
-                titleScore = Math.max(titleScore, similarity(rg, rw));
-                if (rw === rg && rw.length >= 3) titleScore = Math.max(titleScore, 0.95);
+            var rws = NC_TRANSLIT.variants(wanted), rgs = NC_TRANSLIT.variants(got), vi, vj, rw, rg, ts;
+            for (vi = 0; vi < rws.length; vi++) {
+                rw = rws[vi];
+                if (!rw) continue;
+                for (vj = 0; vj < rgs.length; vj++) {
+                    rg = rgs[vj];
+                    if (!rg) continue;
+                    ts = similarity(rg, rw);
+                    if (rw === rg && rw.length >= 3) ts = Math.max(ts, 0.95);
+                    if (ts > titleScore) titleScore = ts;
+                }
             }
         }
         // 公式側は曲名の前に転写(ラテン字)を付けたり、注記を残したりする。曲名が
@@ -1864,10 +1942,15 @@ var NC_YTM = (function () {
                     n.length >= 3 && c.indexOf(n) >= 0 && NATIVE.test(c) ? 0.9 :
                     foreign && similarity(c, n) >= 0.85 ? 0.9 : 0;
                 if (points < 0.9 && NC_TRANSLIT.hasNative(n + c)) {
-                    var rn = romanize(n), rc = romanize(c);
-                    if (rn && rc && rn.length >= 3) {
-                        if (rn === rc) points = 0.9;
-                        else if (similarity(rn, rc) >= 0.85) points = Math.max(points, 0.9);
+                    var rns = NC_TRANSLIT.variants(n), rcs = NC_TRANSLIT.variants(c), vi, vj, rn, rc;
+                    for (vi = 0; vi < rns.length && points < 0.9; vi++) {
+                        rn = rns[vi];
+                        if (!rn || rn.length < 3) continue;
+                        for (vj = 0; vj < rcs.length; vj++) {
+                            rc = rcs[vj];
+                            if (!rc) continue;
+                            if (rn === rc || similarity(rn, rc) >= 0.85) { points = Math.max(points, 0.9); break; }
+                        }
                     }
                 }
                 if (points > artistScore) artistScore = points;
@@ -4243,18 +4326,32 @@ var NC_BRIDGES = (function () {
   // the untried ones for a short while. It never drops a lane from the engine order.
   var NC_LANE_RANK = (function () {
     var good = [], bad = {}, BAD_MS = 90000, SLOW_BAD_MS = 180000, MAX_GOOD = 4;
-    var STORE_KEY = 'nc_lane_bad_v1', loaded = false;
+    var STORE_KEY = 'nc_lane_bad_v1', GOOD_KEY = 'nc_lane_good_v1', GOOD_MS = 10 * 60 * 1000, loaded = false;
     // A lane that just failed stays aside also after a restart (short TTL, bounded).
-    function loadBad() {
+    // Measured lane times stay too (10 minutes, 4 lanes): after a restart the fastest
+    // lane is tried first without paying the untried order for the first songs.
+    function load() {
       if (loaded) return;
       loaded = true;
       try {
-        var v = myspoti.storage.get(STORE_KEY), now = Date.now();
+        var now = Date.now();
+        var v = myspoti.storage.get(STORE_KEY);
         if (v && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object Array]') {
           Object.keys(v).forEach(function (k) {
             var until = Number(v[k]);
             if (until > now && until <= now + SLOW_BAD_MS) bad[k] = until;
           });
+        }
+        var g = myspoti.storage.get(GOOD_KEY), seen = {};
+        if (g && Object.prototype.toString.call(g) === '[object Array]') {
+          g.forEach(function (row) {
+            if (!row || typeof row.lane !== 'string' || seen[row.lane]) return;
+            var ms = Number(row.ms), age = now - Number(row.at || 0);
+            if (!(ms > 0) || age < 0 || age > GOOD_MS) return;
+            seen[row.lane] = true;
+            good.push({ lane: row.lane, ms: Math.max(1, Math.round(ms)) });
+          });
+          good = good.slice(0, MAX_GOOD);
         }
       } catch (ignored) {}
     }
@@ -4267,11 +4364,19 @@ var NC_BRIDGES = (function () {
         myspoti.storage.set(STORE_KEY, out);
       } catch (ignored) {}
     }
+    function saveGood() {
+      try {
+        var now = Date.now(), rows = good.slice(0, MAX_GOOD).map(function (g) {
+          return { lane: g.lane, ms: g.ms, at: Number(g.at) > 0 ? Number(g.at) : now };
+        });
+        myspoti.storage.set(GOOD_KEY, rows);
+      } catch (ignored) {}
+    }
     // Expected lane time (ms) before a real measurement exists.
     var SPEED = { neptune: 1500, 'netease-hq': 2500, 'deezer-hq': 2500, 'arcod-hq': 2500, 'tido-hq': 6500,
       jiosaavn: 1500, 'netease-lossy': 3000, 'deezer-lossy': 2000, youtube: 5000, 'tido-lossy': 5000 };
     function order(lanes) {
-      loadBad();
+      load();
       var now = Date.now(), goodMs = {};
       good.forEach(function (g) { goodMs[g.lane] = g.ms; });
       // HQ-first engines keep HQ lanes ahead of lossy ones, but a lane that just failed
@@ -4296,16 +4401,19 @@ var NC_BRIDGES = (function () {
     }
     function found(lane, ms) {
       var n = Math.max(1, Math.round(Number(ms) || 1));
-      good = [{ lane: lane, ms: n }].concat(good.filter(function (g) { return g.lane !== lane; })).slice(0, MAX_GOOD);
-      delete bad[lane];
+      good = [{ lane: lane, ms: n, at: Date.now() }].concat(good.filter(function (g) { return g.lane !== lane; })).slice(0, MAX_GOOD);
+      saveGood();
+      if (bad[lane]) { delete bad[lane]; saveBad(); }
     }
     function failed(lane, slow, ttlMs) {
+      var had = good.length;
       good = good.filter(function (g) { return g.lane !== lane; });
+      if (good.length !== had) saveGood();
       var ttl = Number(ttlMs) > 0 ? Number(ttlMs) : (slow ? SLOW_BAD_MS : BAD_MS);
       bad[lane] = Date.now() + ttl;
       saveBad();
     }
-    function reset() { good = []; bad = {}; saveBad(); }
+    function reset() { good = []; bad = {}; saveGood(); saveBad(); }
     return { order: order, found: found, failed: failed, reset: reset };
   })();
 
