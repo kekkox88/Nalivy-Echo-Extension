@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.43, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.44, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
@@ -10,6 +10,10 @@ engine) and exposes its approved sources:
 - JioSaavn (lossy AAC/MP3)
 - YouTube Music (lossy AAC/Opus). YouTube Video is off: Echo Neptune has no
   pipe extractor.
+
+Matching (1.3.44) is cross-script: pinyin (6722 common hanzi), Cyrillic
+(transliteration) and kana to romaji let native-script titles and artists match
+Latin metadata across Deezer, Tido, NetEase, JioSaavn and YTM.
 
 Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
 Arcod is no longer in this extension (it is a separate extension in Nalivy).
