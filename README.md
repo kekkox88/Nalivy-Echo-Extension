@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.51, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.52, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
@@ -38,10 +38,16 @@ are no longer needed.
   albums and artists open with full metadata; Home shows your playlists and the new releases;
   Library shows your playlists. Logging out clears the cookie.
   Since v2.0.2 the bearer token comes from the Spotify Web Player page in Echo's hidden WebView
-  (`SpotifyTokenRequest`), because `open.spotify.com/get_access_token` answers 403. The sp_dc
-  cookie is sent in the page request and set by page-start JS; a page hook reads the `/api/token`
-  answer and the token answer is kept in the settings until it expires. Anonymous answers are
-  ignored.
+  (`SpotifyTokenRequest`), because `open.spotify.com/get_access_token` answers 403. The whole
+  login cookie is kept in `sp_cookie` (and `sp_dc`), sent in the page request and set by
+  page-start JS; a page hook reads the `/api/token` answer and the token answer is kept in the
+  settings until it expires. Anonymous answers are ignored. Since v2.0.5 public metadata never
+  waits for this WebView: the anonymous embed token is tried first.
+- **Core 1.3.52 (v2.0.5)**: YTV exact fallback retries "made for kids" videos (video podcasts)
+  with the `IOS_PRODUCER` client after VISIONOS `UNPLAYABLE` (AAC URLs, own User-Agent), so they
+  play. Spotify public metadata uses the partner GraphQL API with the embed token for tracks,
+  albums, playlists and artists (the anonymous Web API answers 429 on those endpoints); search
+  and new releases still use the Web API. GraphQL mapping is covered by unit tests.
 - **Core 1.3.51 (v2.0.4)**: YTV exact fallback uses one codec family only (2 probes), a 3000 ms YTV budget and a 9000 ms YouTube cap, with safe `[YT-VIDEO]` diagnostics. Public Spotify metadata now runs on the anonymous embed token (`open.spotify.com/embed/...`), so search, tracks, albums, artists, playlists and new releases load without login; the user token is read synchronously from the first authenticated API request, with a 26 s timeout, and `/me/playlists` needs the login token.
 - **Core 1.3.50 (v2.0.3)**: when GD Studio is down, held or times out, NetEase falls back to
   Meting (`qijieya`, br=999 FLAC / br=320 MP3) with a file probe, so NetEase FLAC tracks do not

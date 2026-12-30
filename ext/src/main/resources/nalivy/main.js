@@ -2202,11 +2202,22 @@ var NC_YTM = (function () {
         SESSION = { time: Date.now(), value: { client: client, headers: headers } };
         return SESSION.value;
     }
+    // Videos made for kids are refused to VISIONOS; IOS_PRODUCER plays them with AAC URLs.
+    function producerSession(end) {
+        var loc='';try{loc=String(myspoti.locale||'');}catch(ignored){}
+        var m=/-([A-Za-z]{2})$/.exec(loc),gl=m?m[1].toUpperCase():'IT',hl=loc.split('-')[0].toLowerCase()||'it';
+        if(!/^[a-z]{2}$/.test(hl))hl='it';
+        var agent='com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+        var client={clientName:'IOS_PRODUCER',clientVersion:'0.147.945',deviceMake:'Apple',deviceModel:'iPhone16,2',
+            osName:'iPhone',osVersion:'18.3.2.22D82',platform:'MOBILE',hl:hl,gl:gl};
+        return {client:client,headers:{'User-Agent':agent,'X-Goog-Api-Format-Version':'2',
+            'X-YouTube-Client-Name':'92','X-YouTube-Client-Version':'0.147.945'}};
+    }
     // 範囲取得。googlevideoの302転送を追跡し、転送後のURLと応答を返す(206以外ならnull)。
-    function probeRange(url, range, end) {
+    function probeRange(url, range, end, userAgent) {
         for (var hop = 0; hop < 4; hop++) {
             if (end - Date.now() < 1200) return null;
-            var probe = grequest({ url: url, method: 'GET', headers: { 'User-Agent': AGENT, Range: range },
+            var probe = grequest({ url: url, method: 'GET', headers: { 'User-Agent': userAgent || AGENT, Range: range },
                 timeout: Math.min(5000, end - Date.now() - 200) });
             if (probe.status >= 300 && probe.status < 400 && /^https:\/\//.test(probe.headers['location'] || '')) { url = probe.headers['location']; continue; }
             return probe.status === 206 ? { probe: probe, url: url } : null;
@@ -2585,10 +2596,20 @@ var NC_YTM = (function () {
         var triedIds=track._nalivyYtmTriedIds||(track._nalivyYtmTriedIds=[]);
         if(triedIds.length<24&&triedIds.indexOf(hit.id)<0)triedIds.push(hit.id);
         var cpn=nonce(16);
-        var result=json(API+'player?prettyPrint=false&id='+hit.id+'&t='+nonce(12),
-            {context:{client:currentSession.client},videoId:hit.id,cpn:cpn,
-            contentCheckOk:true,racyCheckOk:true},currentSession.headers,end);
+        function playerCall(s){return json(API+'player?prettyPrint=false&id='+hit.id+'&t='+nonce(12),
+            {context:{client:s.client},videoId:hit.id,cpn:cpn,
+            contentCheckOk:true,racyCheckOk:true},s.headers,end);}
+        var used=currentSession,result=playerCall(used);
         var state=result.playabilityStatus||{},details=result.videoDetails||{};
+        // VISIONOS refuses videos made for kids as UNPLAYABLE (no formats). The
+        // IOS_PRODUCER client serves them with plain AAC URLs and no PO token.
+        if(state.status==='UNPLAYABLE'&&used.client&&used.client.clientName==='VISIONOS'&&end-Date.now()>1500){
+            try{
+                var producer=producerSession(),second=playerCall(producer);
+                var s2=second.playabilityStatus||{};
+                if(s2.status==='OK'){used=producer;result=second;state=s2;details=second.videoDetails||{};}
+            }catch(ignoredProducer){}
+        }
         if(state.status!=='OK')return fail('player-'+(/^[A-Z_]{1,24}$/.test(String(state.status||''))?String(state.status):'unknown'));
         if(details.videoId!==hit.id)return fail('video-id');
         if(details.isLiveContent)return fail('live');
@@ -2639,12 +2660,13 @@ var NC_YTM = (function () {
                 var probeEnd=other&&end-Date.now()>=4600?Math.min(end,Date.now()+Math.max(2200,Math.floor((end-Date.now())/2))):end;
                 var url=s.url+'&cpn='+encodeURIComponent(cpn);
                 try {
-                    var h=probeRange(url,'bytes=0-511',probeEnd);
+                    var mediaAgent=(used.headers&&used.headers['User-Agent'])||AGENT;
+                    var h=probeRange(url,'bytes=0-511',probeEnd,mediaAgent);
                     if(!h||!validAudioRange(h.probe,0,511,s.size,type))continue;
                     // Head alone does not prove seekability; keep the end-range check.
-                    var t=probeRange(h.url,'bytes='+(s.size-512)+'-'+(s.size-1),probeEnd);
+                    var t=probeRange(h.url,'bytes='+(s.size-512)+'-'+(s.size-1),probeEnd,mediaAgent);
                     if(!t||!validAudioRange(t.probe,s.size-512,s.size-1,s.size,type))continue;
-                    verified.push({url:h.url,format:type,headers:{'User-Agent':AGENT},
+                    verified.push({url:h.url,format:type,headers:{'User-Agent':mediaAgent},
                         sizeHint:s.size,durationMs:Number(details.lengthSeconds)*1000,
                         nominalBitrate:Number(s.bitrate)||0});
                     checked[type]=true;

@@ -89,7 +89,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     private var webViewClient: WebViewClient? = null
 
     private val spotify = SpotifyClient(
-        cookie = { settings?.getString("sp_dc") },
+        cookie = {
+            settings?.getString("sp_cookie")?.takeIf { it.isNotBlank() }
+                ?: settings?.getString("sp_dc")?.takeIf { it.isNotBlank() }?.let { "sp_dc=$it" }
+        },
         storedToken = { settings?.getString("sp_token") },
         saveToken = { settings?.putString("sp_token", it) },
         mint = { mintSpotifyToken() }
@@ -235,9 +238,13 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         val dc = settings?.getString("sp_dc")?.trim().orEmpty()
         if (dc.isBlank()) return null
         val client = webViewClient ?: return null
+        // The whole login cookie (not only sp_dc) is sent to the Web Player page,
+        // the same way the Spotify Echo extension keeps its session.
+        val full = settings?.getString("sp_cookie")?.trim().orEmpty()
+        val header = if (full.contains("sp_dc=")) full else "sp_dc=$dc"
         return runCatching {
-            withTimeoutOrNull(26_000L) {
-                client.await(false, "Spotify metadata", SpotifyTokenRequest(dc)).getOrNull()
+            withTimeoutOrNull(12_000L) {
+                client.await(false, "Spotify metadata", SpotifyTokenRequest(dc, header)).getOrNull()
             }
         }.getOrNull()?.takeIf { it.contains("accessToken") }
     }
@@ -257,6 +264,8 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             val dc = CoreFilters.cookieValue(cookie, "sp_dc")
                 ?: throw IllegalStateException("Spotify login did not return a session cookie (sp_dc)")
             spotify.reset()
+            // Keep the whole cookie string for the token WebView, and sp_dc for the account key.
+            settings?.putString("sp_cookie", cookie.trim())
             settings?.putString("sp_dc", dc)
             val id = "spotify:" + sha1(dc).take(16)
             settings?.putString("sp_user", id)
@@ -267,6 +276,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     override fun setLoginUser(user: User?) {
         if (user == null) {
             spotify.reset()
+            settings?.putString("sp_cookie", null)
             settings?.putString("sp_dc", null)
             settings?.putString("sp_user", null)
         }

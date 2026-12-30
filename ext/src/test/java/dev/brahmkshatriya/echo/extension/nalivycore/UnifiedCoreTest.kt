@@ -226,6 +226,56 @@ class UnifiedCoreTest {
         assertEquals("1234 follower", artist.subtitle)
     }
 
+    @Test
+    fun graphqlEntitiesMapToEchoModels() {
+        val track = SpotifyMapper.gqlTrack(obj("""
+            {"uri":"spotify:track:7i8Er4LumB8lnNHwEMO1i2","name":"Amica","duration":{"totalMilliseconds":232091},
+             "trackNumber":1,"discNumber":1,"contentRating":{"label":"NONE"},
+             "albumOfTrack":{"uri":"spotify:album:4vhF3wnRk7dodcMLoYGzvA","name":"Amica","type":"SINGLE",
+               "date":{"isoString":"2026-09-18T00:00:00Z"},
+               "coverArt":{"sources":[{"height":300,"url":"https://i.scdn.co/image/cover"}]}},
+             "artists":{"items":[{"uri":"spotify:artist:0EqkKYDK9EkKY5N7zU3FPv","profile":{"name":"Annalisa"}}]}}
+        """.trimIndent()))
+        assertNotNull(track)
+        assertEquals("spotify:track:7i8Er4LumB8lnNHwEMO1i2", track!!.id)
+        assertEquals("Amica", track.title)
+        assertEquals(232091L, track.duration)
+        assertEquals("spotify:album:4vhF3wnRk7dodcMLoYGzvA", track.album?.id)
+        assertEquals(Album.Type.Single, track.album?.type)
+        assertEquals(2026, track.album?.releaseDate?.year)
+        assertEquals("Annalisa", track.artists.first().name)
+        assertEquals(1L, track.albumOrderNumber)
+
+        val album = SpotifyMapper.gqlAlbum(obj("""
+            {"uri":"spotify:album:4vhF3wnRk7dodcMLoYGzvA","name":"Amica","type":"SINGLE","label":"Warner Music",
+             "date":{"isoString":"2026-09-18T00:00:00Z"},"tracksV2":{"totalCount":1},
+             "coverArt":{"sources":[{"height":640,"url":"https://i.scdn.co/image/a"}]},
+             "artists":{"items":[{"uri":"spotify:artist:0EqkKYDK9EkKY5N7zU3FPv","profile":{"name":"Annalisa"}}]}}
+        """.trimIndent()))
+        assertNotNull(album)
+        assertEquals(Album.Type.Single, album!!.type)
+        assertEquals(1L, album.trackCount)
+        assertEquals("Warner Music", album.label)
+
+        val playlist = SpotifyMapper.gqlPlaylist(obj("""
+            {"uri":"spotify:playlist:4WOZbkECRdV92Qntfh0tfw","name":"Il meglio di Annalisa","description":"",
+             "ownerV2":{"data":{"name":"Giacomo Savardi"}},"content":{"totalCount":53},
+             "images":{"items":[{"sources":[{"height":640,"url":"https://mosaic.scdn.co/640/x"}]}]}}
+        """.trimIndent()))
+        assertNotNull(playlist)
+        assertEquals("spotify:playlist:4WOZbkECRdV92Qntfh0tfw", playlist!!.id)
+        assertEquals(53L, playlist.trackCount)
+        assertEquals("Giacomo Savardi", playlist.authors.first().name)
+
+        val artist = SpotifyMapper.gqlArtist(obj("""
+            {"uri":"spotify:artist:0TnOYISbd1XYRBk9myaseg","profile":{"name":"Pitbull"},"stats":{"followers":13855914},
+             "visuals":{"avatarImage":{"sources":[{"height":640,"url":"https://i.scdn.co/image/ar"}]}}}
+        """.trimIndent()))
+        assertNotNull(artist)
+        assertEquals("Pitbull", artist!!.name)
+        assertEquals("13855914 follower", artist.subtitle)
+    }
+
     // ── Podcast RSS parse ───────────────────────────────────────────────────────
 
     @Test
