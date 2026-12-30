@@ -39,8 +39,8 @@ import java.util.logging.Logger
  *
  * Audio provider extension. It runs the Nalivy Core script (main.js, same code as
  * Nalivy Modular Edition) on Rhino and exposes the approved sources:
- * Qobuz, Tido, NetEase, JioSaavn and YouTube Music. YouTube Video is off: the Echo host
- * has no video bridge (NewPipeExtractor).
+ * Tido (Tidal catalogue) with Monochrome fallback, NetEase, JioSaavn,
+ * YouTube Music and YouTube Video (when the metadata track carries a youtube:video ID).
  *
  * How it is used:
  * - With the Combine extension: pick a metadata extension, then pick Nalivy Core
@@ -53,7 +53,7 @@ import java.util.logging.Logger
  * - loadSearchFeed: candidate Track items, extras nc_title / nc_artist. One YouTube Music
  *   search (main.js hook yt-durations) adds the real track length to the candidates that
  *   match title and artist: Combine and the audio lanes then compare durations too, and
- *   the YouTube Music lane can play songs that NetEase, Qobuz and JioSaavn do not have.
+ *   the YouTube Music lane can play songs that NetEase, Tido and JioSaavn do not have.
  * - loadTrack: returns one Server streamable whose extras hold the track metadata.
  * - loadStreamableMedia: calls the main.js "audio-source" (or "download-source")
  *   hook and maps the answer to Echo Streamable sources.
@@ -136,12 +136,12 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             false
         ),
         SettingSwitch("Song cache", "cacheSongs", "Reuses the audio address already found for a song for a few minutes.", true),
-        SettingSwitch("First Available", "firstAvailable", "Asks a backup source only when needed: no parallel backup search (Qobuz /search and Tido fallback searches run only if the first request finds nothing).", false),
-        SettingSwitch("Qobuz · HQ and lossy", "enable_qobuz", "Use Qobuz for HQ (FLAC) and lossy (MP3) audio.", true),
-        SettingSwitch("Tido · HQ and lossy", "enable_tido", "Use Tido for HQ (FLAC) and lossy (AAC) audio. Off by default in Echo: its search often answers 403, so it mostly repeats NetEase and costs time.", false),
+        SettingSwitch("First Available", "firstAvailable", "Asks a backup source only when needed: no parallel backup search (Tido fallback searches run only if the first request finds nothing).", false),
+        SettingSwitch("Tido · HQ and lossy", "enable_tido", "Use Tido for HQ (FLAC) and lossy (AAC) audio, with Monochrome (Tidal catalogue) and NetEase/Meting fallbacks.", true),
         SettingSwitch("NetEase · HQ and lossy", "enable_netease", "Use NetEase for FLAC (HQ) and AAC/MP3 (lossy) audio.", true),
         SettingSwitch("JioSaavn · lossy AAC/MP3", "enable_jiosaavn", "Use JioSaavn for lossy AAC/MP3 audio.", true),
         SettingSwitch("YouTube Music · lossy AAC/Opus", "enable_ytm", "Use YouTube Music for lossy AAC and OPUS audio.", true),
+        SettingSwitch("YouTube Video · lossy AAC/Opus", "enable_ytv", "Use YouTube Video for lossy AAC and OPUS audio when the metadata track has a youtube:video ID.", true),
         SettingSwitch("Debug log", "debugLogs", "Writes extra diagnostic lines to the log.", false)
     )
 
@@ -167,18 +167,14 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             "b63Profile" -> "default"
             "adaptiveSwitch" -> "true"
             "debugLogs" -> (s?.getBoolean("debugLogs") ?: false).toString()
-            "cacheSongs", "enable_qobuz", "enable_netease", "enable_jiosaavn", "enable_ytm" ->
+            "cacheSongs", "enable_tido", "enable_netease", "enable_jiosaavn", "enable_ytm", "enable_ytv" ->
                 (s?.getBoolean(key) ?: true).toString()
             "firstAvailable" -> (s?.getBoolean("firstAvailable") ?: false).toString()
-            "enable_tido" -> (s?.getBoolean("enable_tido") ?: false).toString()
             // Explicit lane order for Echo: reliable and exact first, then the other lanes.
             "laneOrder" -> laneOrderFor(
                 if (followEchoQuality()) engineForEchoQuality(echoQuality())
                 else s?.getString("engine")?.takeIf { it.isNotBlank() } ?: ENGINE_ADAPTIVE
             )
-            // YouTube Video needs the Nalivy video bridge (NewPipeExtractor) and video tracks with an
-            // exact ID. Echo has neither, so the YTV lane stays off.
-            "enable_ytv" -> "false"
             // Smart Queue needs an ahead call from the player; Echo has no such hook.
             "smartQueue" -> "false"
             else -> s?.getString(key)
@@ -417,18 +413,18 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
         /**
          * Lane order sent to main.js as the optional "laneOrder" setting. Fastest lanes first.
          * HQ-first engines: Nalivy Neptune first (instant miss for other artists), then NetEase
-         * FLAC (~0.5-2 s), then Qobuz FLAC (6-9 s) and Tido HQ; lossy rescue after them
-         * (JioSaavn ~0.5-1.5 s, NetEase, Qobuz, YouTube, Tido), so no lossy lane uses the HQ
-         * budget before a FLAC answer.
-         * Lossy engines: JioSaavn AAC/MP3 (~0.5-1.5 s), NetEase 320, Qobuz MP3 320,
-         * YouTube Music (Opus), Tido lossy.
+         * FLAC (~0.5-2 s) and Tido HQ (Tidal catalogue, Monochrome fallback); lossy rescue
+         * after them (JioSaavn ~0.5-1.5 s, NetEase, YouTube Music/Video, Tido), so no lossy
+         * lane uses the HQ budget before a FLAC answer.
+         * Lossy engines: JioSaavn AAC/MP3 (~0.5-1.5 s), NetEase 320,
+         * YouTube Music/Video (Opus), Tido lossy.
          */
         fun laneOrderFor(engine: String?): String {
             val e = engine.orEmpty().lowercase(Locale.ROOT)
             return if (e.contains("lossy") || e.contains("colibr"))
-                "jiosaavn,netease-lossy,qobuz-lossy,youtube,tido-lossy"
+                "jiosaavn,netease-lossy,youtube,tido-lossy"
             else
-                "neptune,netease-hq,qobuz-hq,tido-hq,jiosaavn,netease-lossy,qobuz-lossy,youtube,tido-lossy"
+                "neptune,netease-hq,tido-hq,jiosaavn,netease-lossy,youtube,tido-lossy"
         }
 
         /** Echo stream_quality value -> Nalivy engine. Echo default is medium. */

@@ -1,15 +1,14 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.32, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.42, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
-- Qobuz (HQ FLAC / lossy MP3)
-- Tido (HQ FLAC / lossy AAC)
+- Tido (HQ FLAC / lossy AAC, Tidal catalogue, with Monochrome fallback)
 - NetEase (HQ FLAC / lossy AAC-MP3)
 - JioSaavn (lossy AAC/MP3)
-- YouTube Music (lossy AAC/Opus). YouTube Video is off: it needs the video bridge
-  (NewPipeExtractor), which Echo does not have.
+- YouTube Music and YouTube Video (lossy AAC/Opus; YouTube Video needs a
+  `youtube:video:<id>` URI from the metadata track).
 
 Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
 Arcod is no longer in this extension (it is a separate extension in Nalivy).
@@ -44,10 +43,9 @@ adds one:
   - Matching is strict on artist: a song with the right title by another artist is
     never played. Duration is compared when known.
   - Lane order (`laneOrder`): fastest lanes first. In HQ-first engines all HQ lanes come first
-    (Neptune, NetEase HQ, Qobuz HQ, Tido HQ; Tido is off by default in Echo), then
-    the lossy lanes (JioSaavn, NetEase lossy, Qobuz lossy, YouTube Music, Tido lossy). No lossy lane can
-    use the HQ budget before a FLAC answer.
-    Lossy engines: JioSaavn, NetEase lossy, Qobuz lossy, YouTube Music, Tido lossy:
+    (Neptune, NetEase HQ, Tido HQ), then the lossy lanes (JioSaavn, NetEase lossy,
+    YouTube Music/Video, Tido lossy). No lossy lane can use the HQ budget before a FLAC answer.
+    Lossy engines: JioSaavn, NetEase lossy, YouTube Music/Video, Tido lossy:
     the 320 kbps AAC/MP3 lanes come first, then YouTube Opus (~160 kbps, best quality
     per byte) as fallback.
   - Echo injects the network state. It is exposed as `myspoti.network.metered`
@@ -78,8 +76,8 @@ by Echo Neptune. The value points to `icon.png` in this public repository.
   Stream Quality pick the engine. highest = Nuvola HQ, medium = Nuvola Adaptive,
   lowest = Nuvola Lossy. On Wi-Fi the unmetered value wins when it is not "off".
 - Song cache
-- One switch per source (Qobuz, Tido, NetEase, JioSaavn, YTM). Tido is off by
-  default in Echo: its search often answers 403 and mostly repeats NetEase.
+- One switch per source (Tido, NetEase, JioSaavn, YouTube Music, YouTube Video), all on
+  by default. Tido also falls back to Monochrome (Tidal catalogue) and NetEase/Meting.
 - Debug log
 
 Smart Queue is off in Echo: Echo gives no hook to prepare the next queue song.
@@ -89,9 +87,9 @@ Lane cooldown, lane ranking and the song cache stay active: the script storage
 is the SharedPreferences of this extension.
 
 - The log always gets one `[NC-LANES]` line per call (no debug setting needed): engine, result, winner, the effective lane order and the real time of each lane (`lane:ms`, `lane:skip` for a lane skipped for lack of time). Use this line to tune the expected lane times (`SPEED`) and the lane caps (`LANE_FLOOR`) with real data.
-- A lane that uses its full time and misses goes behind every fresh lane (lossy rescue included) and rests 3 minutes when it was slow (4 s or more), so a dead or timing-out Qobuz (8-10 s) does not hold the lossy answer back on every song. A Qobuz HQ miss after 4.5 s or more rests the lane 3 minutes even below its 10 s cap. A fast miss (Neptune 1 ms, NetEase catalogue miss) does not rest the lane. The NetEase HQ lane has 2500 ms for the stream URL and 2500 ms for the catalogue search (lane cap 4 s).
-- In an HQ engine a lossy answer stays in the song cache only 2 minutes instead of 30, so a song that should play FLAC (Nalivy Neptune, NetEase, Qobuz) replays FLAC.
-- Start-up warm-up: the `status` hook (run in the background when the extension starts) sends one parallel probe batch to Qobuz, Tido, NetEase and the Neptune catalogue (`[NC-WARM]` in the log). A host in outage rests before the first song, and a slow Qobuz probe moves the Qobuz lanes behind the lossy ones for 60 s, so the first track does not wait 8 s for Qobuz plus 3.8 s for Tido. The Tido fallback rest is 60 s instead of 5 minutes, so Meting/Monochrome FLAC can still answer while the Tido host is down.
+- A lane that uses its full time and misses goes behind every fresh lane (lossy rescue included) and rests 3 minutes when it was slow (4 s or more), so a dead or timing-out lane does not hold the lossy answer back on every song. A fast miss (Neptune 1 ms, NetEase catalogue miss) does not rest the lane. The NetEase HQ lane has 2500 ms for the stream URL and 2500 ms for the catalogue search (lane cap 4 s).
+- In an HQ engine a lossy answer stays in the song cache only 2 minutes instead of 30, so a song that should play FLAC (Nalivy Neptune, NetEase, Tido) replays FLAC.
+- Start-up warm-up: the `status` hook (run in the background when the extension starts) sends one parallel probe batch to Tido, NetEase and the Neptune catalogue (`[NC-WARM]` in the log). A host in outage rests before the first song, so the first track does not wait 3.8 s for Tido. The Tido fallback rest is 60 s instead of 5 minutes, so Meting/Monochrome FLAC can still answer while the Tido host is down.
 
 ## Build
 

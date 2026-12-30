@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-only.
  *
  * Sources kept (only these):
- *   Qobuz    -> HQ (FLAC) + lossy (MP3)
- *   Tido     -> HQ (FLAC) + lossy (AAC)
+ *   Tido     -> HQ (FLAC) + lossy (AAC) (Tidal catalogue; Monochrome fallback)
  *   NetEase  -> HQ (FLAC) + lossy (AAC/MP3)
  *   JioSaavn -> lossy AAC/MP3
  *   YTM/YTV  -> lossy AAC and OPUS
@@ -274,7 +273,7 @@ var NC_JIOSAAVN = (function(){
 
 var pauseUntil=0, recordingMatcher=null, recoveryMemory=null;
 function txt(x){return String(x==null?'':x);}
-function norm(x){return txt(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();}
+function norm(x){var s=txt(x).toLowerCase();try{s=s.normalize('NFD').replace(/[\u0300-\u036f]/g,'');}catch(ignored){}return s.replace(/[^a-z0-9\u00c0-\u024f\u0370-\u06ff\u0900-\u097f\u0980-\u09ff\u0a00-\u0a7f\u0a80-\u0aff\u0b00-\u0b7f\u0b80-\u0bff\u0c00-\u0c7f\u0c80-\u0cff\u0d00-\u0d7f\u0e00-\u0e7f\u0e80-\u0eff\u1000-\u109f\u10a0-\u10ff\u1200-\u137f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]+/g,' ').trim();}
 function jioText(v){
  return txt(v).replace(/&amp;|&quot;|&apos;|&lt;|&gt;|&#(?:x[0-9a-f]+|[0-9]+);/gi,function(e){
   var known={'&amp;':'&','&quot;':'"','&apos;':"'",'&lt;':'<','&gt;':'>'},k=e.toLowerCase();
@@ -976,7 +975,7 @@ var NETEASE_FAST = (function () {
       }
       // Wrong-audio guard: the FLAC header (STREAMINFO) carries the real length.
       // A URL that serves a different recording (e.g. the same title by another
-      // artist) is refused, so the next lane (Qobuz FLAC) can play the right song.
+      // artist) is refused, so the next FLAC lane can play the right song.
       var wantMs=Number(matches[j].duration||0)||targetMs;
       if (wantMs>0) {
         var flacSec=neteaseFlacSeconds(url,deadline);
@@ -1147,8 +1146,10 @@ var NALIVY_CORE_MATCH = (function () {
     var tSim = titleSim(wc, cc);
     if (tSim < 0.80) return null;
     // Without a wanted artist there is nothing to compare: stay neutral instead of guessing.
+    // Soundtrack/anime openings: relax artist gate (different credits across platforms).
+    var isSoundtrack = /片[頭头尾]曲|オープニング|エンディング|opening|ending|OST|soundtrack|theme song|主題曲|主题曲|插曲/i.test(wantTitle) || /片[頭头尾]曲|オープニング|エンディング|opening|ending|OST|soundtrack|theme song|主題曲|主题曲|插曲/i.test(candTitle);
     var aSim = hasArtist(track) ? artistSim(track.artist || track.artists, cand.artists || cand.artist) : 0.7;
-    if (aSim < 0.45) return null;
+    if (aSim < (isSoundtrack ? 0.1 : 0.45)) return null;
     var wantEd = edition(wantTitle), candEd = edition(candTitle);
     if (candEd && candEd !== wantEd) return null;
     var wd = Number(track.durationMs || 0), cd = Number(cand.durationMs || 0);
@@ -1228,7 +1229,7 @@ var NALIVY_CORE_MATCH = (function () {
       return !!(candEd && candEd !== wantEd) || !!(verEd && verEd !== wantEd);
     }
   };
-  return { netease: netease, jio: jio, alias: alias, relay: relay, toleranceMs: toleranceMs };
+  return { netease: netease, jio: jio, alias: alias, relay: relay, toleranceMs: toleranceMs, scoreOne: scoreOne };
 })();
 
 NETEASE_FAST.configureRecording(NALIVY_CORE_MATCH.netease, NALIVY_CORE_MATCH.alias);
@@ -1465,6 +1466,9 @@ var NC_YTM = (function () {
             .replace(/\u0629/g, '\u0647');
         // 記号を使った転写差(KE$HA / Kesha)。
         s = s.replace(/\$/g, 's');
+        // ひらがな/カタカナの統一: 同じ読みを別表記で書いた場合でも照合できるように、
+        // ひらがなをカタカナに畳む(表記差の吸収、読みの統一)。ローマ字化は行わない。
+        s = s.replace(/[\u3041-\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); });
         return s.toLowerCase();
     }
     // 拉丁字・ギリシャ字・キリル字のダイアクリティカルマーク(é à ế ơ ư ё…)を1字ずつ分解して
@@ -1534,9 +1538,50 @@ var NC_YTM = (function () {
     // 片側がラテン字だけでもう片側に非ラテン字があるとき、アーティスト名の照合そのものが
     // 不可能(Amatsuki / 天月-あまつき-、Odeya / עודיה)。題名・長さが先に通っている場合に限り
     // 別表記として扱う。
+    // ローマ字化フォールバック (優先度3): カナをローマ字に畳む最小テーブル。
+    // 漢字のピンイン/ローマ字化は辞書が必要なため未実装; カナの表記差 (ひらがな/カタカナ)
+    // とローマ字表記の一致だけを補助シグナルとして扱う。ネイティブ表記の置換はしない。
+    var KANA_ROMAJI = {
+      'あ':'a','い':'i','う':'u','え':'e','お':'o','か':'ka','き':'ki','く':'ku','け':'ke','こ':'ko',
+      'さ':'sa','し':'shi','す':'su','せ':'se','そ':'so','た':'ta','ち':'chi','つ':'tsu','て':'te','と':'to',
+      'な':'na','に':'ni','ぬ':'nu','ね':'ne','の':'no','は':'ha','ひ':'hi','ふ':'fu','へ':'he','ほ':'ho',
+      'ま':'ma','み':'mi','む':'mu','め':'me','も':'mo','や':'ya','ゆ':'yu','よ':'yo','ら':'ra','り':'ri',
+      'る':'ru','れ':'re','ろ':'ro','わ':'wa','を':'wo','ん':'n','が':'ga','ぎ':'gi','ぐ':'gu','げ':'ge','ご':'go',
+      'ざ':'za','じ':'ji','ず':'zu','ぜ':'ze','ぞ':'zo','だ':'da','ぢ':'ji','づ':'zu','で':'de','ど':'do',
+      'ば':'ba','び':'bi','ぶ':'bu','べ':'be','ぼ':'bo','ぱ':'pa','ぴ':'pi','ぷ':'pu','ぺ':'pe','ぽ':'po',
+      'きゃ':'kya','きゅ':'kyu','きょ':'kyo','しゃ':'sha','しゅ':'shu','しょ':'sho','ちゃ':'cha','ちゅ':'chu','ちょ':'cho',
+      'にゃ':'nya','にゅ':'nyu','にょ':'nyo','ひゃ':'hya','ひゅ':'hyu','ひょ':'hyo','みゃ':'mya','みゅ':'myu','みょ':'myo',
+      'りゃ':'rya','りゅ':'ryu','りょ':'ryo','ぎゃ':'gya','ぎゅ':'gyu','ぎょ':'gyo','じゃ':'ja','じゅ':'ju','じょ':'jo',
+      'びゃ':'bya','びゅ':'byu','びょ':'byo','ぴゃ':'pya','ぴゅ':'pyu','ぴょ':'pyo','ふぁ':'fa','ふぃ':'fi','ふぇ':'fe','ふぉ':'fo',
+      'うぁ':'wa','うぃ':'wi','うぇ':'we','うぉ':'wo','ヴぁ':'va','ヴぃ':'vi','ヴ':'vu','ヴぇ':'ve','ヴぉ':'vo',
+      'っ':'', 'ー':'','。':'','、':'','・':''
+    };
+    // カタカナ→ひらがな相当の正規化は normalized() で済んでいるので、ここではカタカナを小文字化して
+    // ひらがなレンジに写像してから変換する。
+    function toHiragana(s) {
+      return String(s || '').replace(/[\u30a1-\u30f6]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0x60); });
+    }
+    function romanize(value) {
+      var s = toHiragana(normalized(value));
+      var out = '', i = 0;
+      while (i < s.length) {
+        var two = s.slice(i, i + 2);
+        if (KANA_ROMAJI[two] !== undefined) { out += KANA_ROMAJI[two]; i += 2; continue; }
+        var one = s.charAt(i);
+        if (KANA_ROMAJI[one] !== undefined) { out += KANA_ROMAJI[one]; i += 1; continue; }
+        // 非カナ文字はそのまま (ラテン/漢字/ハングル等) — 恒等写像。
+        out += one; i += 1;
+      }
+      return out.replace(/[^a-z0-9]/g, '');
+    }
     function crossScript(a, b) {
         var lo = function (s) { return /^[a-z0-9]*$/.test(letters(s)); };
-        return lo(a) !== lo(b);
+        if (lo(a) !== lo(b)) return true;
+        // ローマ字フォールバック: 両辺のローマ字形が完全一致なら cross-script 扱い。
+        // カナを含む場合のみ適用 (ラテン同士の誤昇格を避ける)。
+        var hasKana = /[\u3040-\u30ff]/.test(String(a) + String(b));
+        var ra = romanize(a), rb = romanize(b);
+        return !!(hasKana && ra && rb && ra.length >= 3 && ra === rb);
     }
     // 非ラテン字(起源市場の文字)の有無。ギリシャ・キリル・アラビア等からCJK・ハングルまで。
     var NATIVE = /[\u0300-\u1fff\u3000-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
@@ -1597,7 +1642,14 @@ var NC_YTM = (function () {
     var s=String(value||'').trim();
     var match=/\s*(?:[(（\[]\s*(original mix|album version|single version|original soundtrack|ost|opening(?: theme)?|ending(?: theme)?|主題歌|主题曲|主題曲|片[頭头]曲|片尾曲|オープニング(?:テーマ)?|エンディング(?:テーマ)?)\s*[)）\]]|\s+[-–—]\s+(original mix|album version|single version|original soundtrack|ost|opening(?: theme)?|ending(?: theme)?|主題歌|主题曲|主題曲|片[頭头]曲|片尾曲|オープニング(?:テーマ)?|エンディング(?:テーマ)?))\s*$/i.exec(s);
     var label=match?String(match[1]||match[2]).toLowerCase():'';
-    return {title:match?s.slice(0,match.index).trim():s,role:/^(?:opening|片[頭头]曲|オープニング)/.test(label)?'opening':/^(?:ending|片尾曲|エンディング)/.test(label)?'ending':''};
+    // Fallback: strip Chinese soundtrack annotations like 《show》片頭曲 inside parens.
+    if(!match){
+      var sm=/\s*[(（]\s*《[^《》]{1,80}》\s*片([頭头尾])曲\s*[)）]\s*$/i.exec(s);
+      if(sm){match={index:sm.index};label=sm[1]==='尾'?'ending':'opening';}
+    }
+    var base=match?s.slice(0,match.index).trim():s;
+    var role=label?(/^(?:opening|片[頭头]曲|オープニング)/.test(label)?'opening':/^(?:ending|片尾曲|エンディング)/.test(label)?'ending':''):'';
+    return {title:base,role:role};
   }
   function contextCompatible(a,b) {
     return !a.role||!b.role||a.role===b.role;
@@ -2678,24 +2730,20 @@ var NC_YTM = (function () {
         }
     }};
 }());
-/* ── Nalivy Core bridges: Qobuz and Tido lanes.
- *    Qobuz HQ      -> https://qbz-api.fly.dev/qobuz/2fa85f  (hi-res / lossless FLAC)
- *    Qobuz lossy   -> https://qbz-api.fly.dev/qobuz/5abf43  (MP3 320)
- *    Tido HQ/lossy -> https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e
- *                     (single manifest; HIRES/LOSSLESS for HQ, HIGH/LOW for lossy); when Tido answers 403 the lane falls back to
- *                     Monochrome (apiv2.monochrome.st, tracks.monochrome.st), then NetEase direct
- *                     search + Meting (qijieya) parallel lanes, then GD Studio,
+/* ── Nalivy Core bridges: Tido (Tidal catalogue) and Monochrome lanes.
+ *    Tido HQ/lossy -> personal manifest links (HIRES/LOSSLESS for HQ, HIGH/LOW for lossy);
+ *                     when Tido answers 403 the lane falls back to
+ *                     Monochrome (apiv2.monochrome.st, tracks.monochrome.st — Tidal catalogue),
+ *                     then NetEase direct search + Meting (qijieya) parallel lanes, then GD Studio,
  *                     the same fallbacks used by Tido-Bridge-Revera 1.3.1 (GPL-3.0).
  *    api.injahow.cn is NOT used: it answers with a 30 s 128 kbps preview.
- *    GPL-3.0. Derived from the Nalivy Qobuz/Tido bridge logic and the reference addons
- *    Qobuz-Bridge-Revera 1.0.0 and Tido-Bridge-Revera 1.3.1.
+ *    GPL-3.0. Derived from the Nalivy Tido bridge logic and the reference addon
+ *    Tido-Bridge-Revera 1.3.1.
  * ─────────────────────────────────────────────────────────────────────────────────── */
 var NC_BRIDGES = (function () {
   'use strict';
-  var QOBUZ_HQ = { base: 'https://qbz-api.fly.dev/qobuz/2fa85f', provider: 'Qobuz', tiers: ['hi-res', 'lossless'] };
-  var QOBUZ_LOSSY = { base: 'https://qbz-api.fly.dev/qobuz/5abf43', provider: 'Qobuz', tiers: ['mp3'] };
-  var TIDO_HQ = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', provider: 'Tido', tiers: ['HIRES', 'LOSSLESS'], lossy: false };
-  var TIDO_LOSSY = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', provider: 'Tido', tiers: ['HIGH', 'LOW'], lossy: true };
+  var TIDO_HQ = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', bases: ['https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', 'https://tido.tido.tido.rickyaddons.dpdns.org/5d40e883b0714686b8b84956027284f2'], provider: 'Tido', tiers: ['HIRES', 'LOSSLESS'], lossy: false };
+  var TIDO_LOSSY = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/823586eec68b4f148cda812546a91f29', bases: ['https://tido.tido.tido.rickyaddons.dpdns.org/823586eec68b4f148cda812546a91f29'], provider: 'Tido', tiers: ['HIGH', 'LOW'], lossy: true };
   var MONO_BASES = ['https://apiv2.monochrome.st/default', 'https://tracks.monochrome.st'];
   var NE_SEARCH = 'https://music.163.com/api/cloudsearch/pc';
   var METING = 'https://api.qijieya.cn/meting/';
@@ -2907,11 +2955,6 @@ var NC_BRIDGES = (function () {
     if (!m) return '';
     var host = m[1].toLowerCase();
     if (/\s/.test(host) || /\\/.test(s)) return '';
-    if (provider === 'Qobuz') {
-      if (host === 'streaming-qobuz-std.akamaized.net' || host === 'streaming-qobuz-hires.akamaized.net' ||
-          host === 'qobuz.com' || /\.qobuz\.com$/.test(host)) return s;
-      return '';
-    }
     return /^[a-z0-9.-]+$/.test(host) ? s : '';
   }
   function mediaFrom(provider, stream, match, track) {
@@ -2943,136 +2986,6 @@ var NC_BRIDGES = (function () {
     if (!(dur > 0)) dur = Number(track && track.durationMs || 0);
     if (dur > 0) out.durationMs = Math.round(dur);
     return out;
-  }
-
-  // ── Qobuz (uses /resolve first, as Qobuz-Bridge-Revera 1.0.0 does) ─────────────────
-  function resolveQobuz(cfg, track, deadline) {
-    // Cooldown is per host: HQ and lossy share the same qbz-api host, so a dead host rests both.
-    var key = 'qobuz:' + String(cfg.base).replace(/^(https?:\/\/[^/]+).*$/, '$1');
-    var start = Date.now();
-    if (cooled(key)) return null;
-    var q = queryOf(track);
-    var _missKey = 'qobuz_miss_v1';
-    var _trackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0)).toLowerCase();
-    if (!(track && track._nalivyRefresh === true)) {
-      try { var _mm = myspoti.storage.get(_missKey) || {}; if (Number(_mm[_trackId]) > Date.now()) return null; } catch (ignored) {}
-    }
-    var isrc = clean(track.isrc).toUpperCase();
-    if (!q && !isrc) return null;
-    var matches = [];
-    var artist = firstArtist(track);
-    var rp = { title: tidyTitle(track.title).slice(0, 240), artist: artist.slice(0, 160) };
-    if (isrc) rp.isrc = isrc;
-    if (Number(track.durationMs || 0) > 0) rp.durationMs = Math.round(Number(track.durationMs));
-    var resolveUrl = (rp.title && rp.artist) ? cfg.base + '/resolve?' + query(rp) : '';
-    var searchUrl = cfg.base + '/search?' + query({ q: (tidyTitle(track.title) + ' ' + firstArtist(track)).slice(0, 240), limit: 8 });
-    function addResolved(data) {
-      var item = data && (data.item || data.track);
-      if (!item) return;
-      var found = pick(track, [{
-        id: item.id, title: item.title, artist: item.artist || item.artists,
-        album: item.album || '', duration: item.duration || 0, isrc: item.isrc || ''
-      }]);
-      for (var f = 0; f < found.length; f++) matches.push(found[f]);
-    }
-    function addSearch(data) {
-      if (!data || !data.tracks) return;
-      var list = pick(track, data.tracks);
-      for (var f = 0; f < list.length && matches.length < 6; f++) matches.push(list[f]);
-    }
-    // /resolve first (fast, Qobuz-Bridge style); /search only if /resolve found nothing.
-    // /search uses a tidy title + first artist so qbz-api answers in ~2-4 s instead of 5-9 s.
-    function qobuzOutage(status) { return status === 401 || status === 403 || status >= 500; }
-    // ISRC present: /resolve alone is enough (one round trip less); /search is only a
-    // fallback when /resolve finds nothing. Without ISRC, /resolve and /search run in
-    // parallel when the host supports http.all; otherwise they stay sequential.
-    var hasIsrc = !!isrc, resolveOnly = hasIsrc || firstAvailable();
-    var resolved = null, search = null;
-    // qbz-api often answers in 6-8 s: give /resolve and /search up to 8 s, always clamped
-    // to the lane deadline. Qobuz runs first among the HQ lanes, so a slow answer still
-    // fits the 10 s lane cap (resolve + stream).
-    var QBZ_RESOLVE_MS = 12000, QBZ_SEARCH_MS = 10000;
-    if (resolveOnly) {
-      if (resolveUrl) resolved = httpJson(resolveUrl, deadline, null, QBZ_RESOLVE_MS);
-    } else if (hasFeature('http.all') && typeof myspoti.http.all === 'function') {
-      // Respect the lane deadline: the batch must never wait longer than the caller allows.
-      var qleft = Math.max(400, deadline - Date.now() - 150);
-      var reqs = [];
-      if (resolveUrl) reqs.push({ url: resolveUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(QBZ_RESOLVE_MS, qleft)) });
-      reqs.push({ url: searchUrl, headers: { 'Accept': 'application/json' }, timeout: Math.max(500, Math.min(QBZ_SEARCH_MS, qleft)) });
-      try {
-        var allRes = myspoti.http.all(reqs);
-        if (resolveUrl) resolved = allRes && allRes[0];
-        search = allRes && allRes[resolveUrl ? 1 : 0];
-        // normalise to the httpJson shape
-        var norm = function (r) {
-          if (!r) return { data: null, status: 0, headers: null };
-          var st = Number(r.status) || 0;
-          if (st === 0 && r.ok) st = 200;
-          var d = null;
-          try { d = (typeof r.json === 'function') ? r.json() : r.data; } catch (e) { d = r.data || null; }
-          return { data: d, status: st, headers: r.headers || null };
-        };
-        if (resolveUrl) resolved = norm(resolved);
-        search = norm(search);
-      } catch (e) { resolved = null; search = null; }
-    }
-    if (resolveUrl && !resolved) resolved = httpJson(resolveUrl, deadline, null, QBZ_RESOLVE_MS);
-    if (!resolveOnly && !search) search = httpJson(searchUrl, deadline, null, QBZ_SEARCH_MS);
-    if (resolveUrl && resolved) {
-      if (resolved.status === 429) { coolDown(key, 60000); return null; }
-      if (qobuzOutage(resolved.status)) { coolDown(key, 45000); return null; }
-      addResolved(resolved.data);
-    }
-    // First Available or ISRC given, but /resolve had no match (and is not an outage): /search once.
-    if (resolveOnly && !search && !matches.length && deadline - Date.now() > 2200 &&
-        !(resolved && (resolved.status === 429 || qobuzOutage(resolved.status)))) {
-      search = httpJson(searchUrl, deadline, null, QBZ_SEARCH_MS);
-    }
-    if (!matches.length && search) {
-      if (search.status === 429) { coolDown(key, 60000); return null; }
-      if (qobuzOutage(search.status)) { coolDown(key, 45000); return null; }
-      if (!search.data) {
-        // No answer at all (DNS / connection / timeout): the host is down, not slow.
-        // Rest it 5 minutes so the next songs do not wait on it again.
-        coolDown(key, search.status === 0 ? 300000 : 60000);
-        try { myspoti.log('[NC-QOBUZ] result=miss reason=transport ms=' + (Date.now() - start) + ' http=' + (search.status || 0)); } catch (ignored) {}
-        return null;
-      }
-      addSearch(search.data);
-    }
-    if (matches.length) {
-      matches.sort(function (a, b) { return b.score - a.score; });
-      matches = matches.slice(0, 3);
-    }
-    // Three matched candidates are enough: every extra one costs the time of a stream call.
-    for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
-      for (var i = 0; i < cfg.tiers.length && deadline - Date.now() > 900; i++) {
-        var streamUrl = cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({ quality: cfg.tiers[i] });
-        var stream = httpJson(streamUrl, deadline, null, 12000);
-        // Single retry on timeout (network blip): one short attempt before giving up.
-        if (!stream.data && stream.status === 0 && deadline - Date.now() > 2500) {
-          stream = httpJson(streamUrl, deadline, null, 3000);
-        }
-        if (stream.status === 429) { coolDown(key, coolAfter(429, stream)); return null; }
-        if (qobuzOutage(stream.status)) { coolDown(key, 45000); return null; }
-        if (!stream.data) continue;
-        var media = mediaFrom(cfg.provider, stream.data, matches[m], track);
-        if (media) {
-          coolDown(key, 0);
-          try { myspoti.log('[NC-QOBUZ] result=found quality=' + cfg.tiers[i] + ' ms=' + (Date.now() - start)); } catch (ignored) {}
-          return media;
-        }
-      }
-    }
-    if (matches.length === 0) {
-      try { var _mm2 = myspoti.storage.get(_missKey) || {}; _mm2[_trackId] = Date.now() + 60000; myspoti.storage.set(_missKey, _mm2); } catch (ignored) {}
-    }
-    var qTransport = !matches.length &&
-      ((resolved && !resolved.data && resolved.status === 0) || (search && !search.data && search.status === 0));
-    if (qTransport) coolDown(key, 300000);
-    try { myspoti.log('[NC-QOBUZ] result=miss matches=' + matches.length + ' ms=' + (Date.now() - start) + (qTransport ? ' transport=1' : '')); } catch (ignored) {}
-    return null;
   }
 
   // ── Tido lane with NetEase + Meting + GD Studio fallbacks ────────────────────────
@@ -3124,7 +3037,7 @@ var NC_BRIDGES = (function () {
     return { codec: codec, bitDepth: info ? info.bitDepth : 0, sampleRate: info ? info.sampleRate : 0, bytes: bytes };
   }
   function pickNe(songs, track) {
-    // Same matcher as Qobuz/Tido: an exact ISRC is a bonus, a different one does not
+    // Same matcher as the Tido lane: an exact ISRC is a bonus, a different one does not
     // reject the same recording (Spotify and NetEase often carry different ISRCs).
     var mapped = [], back = [];
     for (var i = 0; i < songs.length; i++) {
@@ -3492,10 +3405,6 @@ var NC_BRIDGES = (function () {
     // Host outage: only the Tido manifest request is skipped (coolDown(key)). The fallbacks
     // (NetEase/Meting, Monochrome, GD Studio) still answer FLAC when Tido is 403, as
     // Tido-Bridge-Revera does. Rest them 60 s (not 5 min) only when a whole pass failed.
-    if (cooled('tido-rest')) {
-      try { myspoti.log('[NC-TIDO] result=miss ms=0 reason=rest'); } catch (ignored) {}
-      return null;
-    }
     var _tmissKey = 'tido_miss_v1';
     var _ttrackId = (tidyTitle(track.title) + '|' + firstArtist(track) + '|' + Number(track.durationMs || 0)).toLowerCase();
     if (!(track && track._nalivyRefresh === true)) {
@@ -3503,10 +3412,15 @@ var NC_BRIDGES = (function () {
     }
     var tidoStart = Date.now();
     // 1) Tido manifest endpoint, when it is not cooling down.
-    if (!cooled(key)) {
+    // Personal manifest links (hi-res / lossless / AAC) are tried in order.
+    var tidoBases = (cfg.bases && cfg.bases.length) ? cfg.bases : [cfg.base];
+    for (var tb = 0; tb < tidoBases.length && deadline - Date.now() > 900; tb++) {
+      var base = tidoBases[tb];
+      var bkey = 'tido:' + base;
+      if (cooled(bkey)) continue;
       var q = queryOf(track);
       if (q || clean(track.isrc)) {
-        var search = httpJson(cfg.base + '/search?' + query({
+        var search = httpJson(base + '/search?' + query({
           q: q || clean(track.isrc), quality: cfg.tiers[0], exactQuality: 'false',
           videosEnabled: 'false', hideExplicit: 'false'
         }), deadline, null, 2500);
@@ -3515,16 +3429,16 @@ var NC_BRIDGES = (function () {
           // catalogue without a match is a normal miss and must not arm a cooldown.
           var st = Number(search.status) || 0;
           if (st === 403 || st === 429 || st >= 500 || st === 0) {
-            coolDown(key, coolAfter(st, search, 300000));
+            coolDown(bkey, coolAfter(st, search, 300000));
           }
         } else {
           var matches = pick(track, search.data.tracks);
           for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
             for (var i = 0; i < cfg.tiers.length && deadline - Date.now() > 900; i++) {
-              var stream = httpJson(cfg.base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({
+              var stream = httpJson(base + '/stream/' + encodeURIComponent(matches[m].item.id) + '?' + query({
                 quality: cfg.tiers[i], exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false'
               }), deadline, null, 2500);
-              if (stream.status === 429) { coolDown(key, coolAfter(429, stream)); return null; }
+              if (stream.status === 429) { coolDown(bkey, coolAfter(429, stream)); return null; }
               if (!stream.data) continue;
               var media = mediaFrom(cfg.provider, stream.data, matches[m], track);
               if (media) return media;
@@ -3535,7 +3449,7 @@ var NC_BRIDGES = (function () {
     }
     // 2) Fallbacks from Tido-Bridge-Revera 1.3.1: NetEase direct + Meting first (fast, ~1.6-2.7 s),
     //    then Monochrome, then GD Studio. Meting is the fastest HQ source, so try it before Monochrome.
-    if (deadline - Date.now() < 600) { if (cooled(key)) coolDown('tido-rest', 60000); return null; }
+    if (deadline - Date.now() < 600) {  return null; }
     // Run the NetEase, Monochrome and GD searches together when the host supports http.all.
     // First Available skips that speculative batch and asks each fallback only if needed.
     var prefetched = firstAvailable() ? null : fallbackPrefetch(track, lossy, deadline);
@@ -3544,7 +3458,7 @@ var NC_BRIDGES = (function () {
       try { myspoti.log('[NC-TIDO] result=found via=netease-meting ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
       return ne;
     }
-    if (deadline - Date.now() < 600) { if (cooled(key)) coolDown('tido-rest', 60000); try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
+    if (deadline - Date.now() < 600) {  try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + ' reason=budget'); } catch (ignored) {} return null; }
     var mono = monoResolve(track, deadline, prefetched ? prefetched.mono : null);
     if (mono) {
       try { myspoti.log('[NC-TIDO] result=found via=monochrome ms=' + (Date.now() - tidoStart)); } catch (ignored) {}
@@ -3555,7 +3469,7 @@ var NC_BRIDGES = (function () {
       if (gd) { try { myspoti.log('[NC-TIDO] result=found via=gdstudio ms=' + (Date.now() - tidoStart)); } catch (ignored) {} return gd; }
     }
     try { var _tmm2 = myspoti.storage.get(_tmissKey) || {}; _tmm2[_ttrackId] = Date.now() + 60000; myspoti.storage.set(_tmissKey, _tmm2); } catch (ignored) {}
-    if (cooled(key)) coolDown('tido-rest', 60000);
+    
     try { myspoti.log('[NC-TIDO] result=miss ms=' + (Date.now() - tidoStart) + (cooled(key) ? ' host-outage' : '')); } catch (ignored) {}
     return null;
   }
@@ -3681,9 +3595,7 @@ var NC_BRIDGES = (function () {
   /* ── Warm-up at start-up: one parallel probe batch in the status hook ──────────────
      The host calls status in the background when the extension starts (5 s budget).
      One batch there warms the connections and sets the same cooldowns the lanes use,
-     so the first song does not pay an 8 s Qobuz timeout or a 3.8 s Tido outage.
-     A slow Qobuz (the API often needs 4-8 s) is not rested as a host: the caller only
-     moves its lanes behind the lossy ones for 60 s. */
+     so the first song does not pay a 3.8 s Tido outage or a cold NetEase search. */
   var WARM_DONE = false;
   function warm(flags) {
     flags = flags || {};
@@ -3695,7 +3607,6 @@ var NC_BRIDGES = (function () {
       reqs.push({ url: url, headers: { 'User-Agent': UA, 'Accept': 'application/json' }, timeout: ms });
       kinds.push(kind);
     }
-    if (flags.qobuz) add('qobuz', QOBUZ_HQ.base + '/search?' + query({ q: 'warmup', limit: 1 }), 8000);
     if (flags.tido) add('tido', TIDO_HQ.base + '/search?' + query({ q: 'warmup', quality: 'HIRES', exactQuality: 'false', videosEnabled: 'false', hideExplicit: 'false' }), 2500);
     if (flags.netease) add('netease', NE_SEARCH + '?' + query({ s: 'warmup', type: 1, limit: 1, offset: 0 }), 2000);
     if (flags.neptune) add('neptune', NEPTUNE_CATALOG, 2000);
@@ -3709,7 +3620,7 @@ var NC_BRIDGES = (function () {
         answers = myspoti.http.all(reqs) || [];
       }
     } catch (e) { answers = []; }
-    var now = Date.now(), rows = [], slow = [], qKey = 'qobuz:' + String(QOBUZ_HQ.base).replace(/^(https?:\/\/[^/]+).*$/, '$1'), tKey = 'tido:' + TIDO_HQ.base;
+    var now = Date.now(), rows = [], slow = [], tKey = 'tido:' + TIDO_HQ.base;
     var statusByKind = {};
     for (var i = 0; i < kinds.length; i++) {
       var kind = kinds[i], r = answers[i], st = Number(r && (r.status || r.statusCode)) || 0;
@@ -3719,7 +3630,7 @@ var NC_BRIDGES = (function () {
     }
     // Cold start: if no probe answered, the device/network is not ready yet. Do not
     // mark lanes as bad or cool hosts down on a cold start: the next song would lose
-    // the FLAC lanes (Qobuz/Tido) for nothing.
+    // the FLAC lanes (Tido/NetEase) for nothing.
     var anyOk = Object.keys(statusByKind).some(function (k) { return statusByKind[k].ok; });
     Object.keys(statusByKind).forEach(function (kind) {
       var info = statusByKind[kind], st = info.st, r = info.r, ok = info.ok;
@@ -3727,11 +3638,7 @@ var NC_BRIDGES = (function () {
       // (no probe answered) is not trusted: do not cool it down or mark it bad.
       var hostAnswered = (st > 0) || anyOk;
       if (!hostAnswered) return;
-      if (kind === 'qobuz') {
-          if (st === 429) coolDown(qKey, coolAfter(429, r, 60000));
-          else if (st === 401 || st === 403 || st >= 500) coolDown(qKey, 45000);
-          else if (!ok && st > 0) { slow.push('qobuz-hq'); slow.push('qobuz-lossy'); }
-        } else if (kind === 'tido') {
+      if (kind === 'tido') {
           if (!ok) { coolDown(tKey, st === 429 ? coolAfter(429, r, 300000) : 300000); slow.push('tido-hq'); }
         } else if (kind === 'neptune' && ok) {
           try {
@@ -3747,15 +3654,13 @@ var NC_BRIDGES = (function () {
   }
   return {
     neptune: function (track, deadline) { return resolveNeptune(track, deadline); },
-    qobuzHq: function (track, deadline) { return resolveQobuz(QOBUZ_HQ, track, deadline); },
-    qobuzLossy: function (track, deadline) { return resolveQobuz(QOBUZ_LOSSY, track, deadline); },
     tidoHq: function (track, deadline) { return resolveTido(TIDO_HQ, track, deadline); },
     tidoLossy: function (track, deadline) { return resolveTido(TIDO_LOSSY, track, deadline); },
     warm: warm
   };
 })();
 
-/* ── Nalivy Core layer: Qobuz/Tido bridges (HQ FLAC + lossy), NetEase (HQ FLAC + lossy),
+/* ── Nalivy Core layer: Tido/Monochrome bridges (HQ FLAC + lossy), NetEase (HQ FLAC + lossy),
  *    JioSaavn (lossy AAC/MP3), YTM and YTV (lossy AAC/OPUS). Arcod is its own extension
  *    (nalivy.arcod, host arcod.xyz) and is NOT called here.
  *
@@ -3803,8 +3708,6 @@ var NC_BRIDGES = (function () {
   /* ── NC_ENGINES ──────────────────────────────────────────────────────────────────── */
   var NC_ENGINES = (function () {
     // Every lane is one of the approved sources:
-    //   qobuz-hq     -> Qobuz HQ FLAC (hi-res 24 / hi-res / lossless)
-    //   qobuz-lossy  -> Qobuz lossy MP3 320
     //   tido-hq      -> Tido HQ FLAC (Hi-Res / lossless; NetEase/Meting + Monochrome fallbacks)
     //   tido-lossy   -> Tido lossy AAC/MP3
     //   netease-hq   -> NetEase HQ FLAC
@@ -3817,11 +3720,11 @@ var NC_BRIDGES = (function () {
     //   Nuvola Lossy    -> lossy only, never FLAC.
     // NC_LANE_RANK records real latencies and moves the lane that worked to the front.
     // Fastest lanes first: Neptune is an instant miss for artists outside its catalog,
-    // NetEase FLAC answers in ~0.5-2 s, Qobuz FLAC needs 6-9 s, Tido is slow/unstable.
-    // Lossy rescue: JioSaavn answers in ~0.5-1.5 s, then NetEase, Qobuz, YouTube, Tido.
-    var HQ_ORDER = ['neptune', 'netease-hq', 'qobuz-hq', 'tido-hq', 'jiosaavn', 'netease-lossy', 'qobuz-lossy', 'youtube', 'tido-lossy'];
-    var LOSSY_ORDER = ['jiosaavn', 'netease-lossy', 'qobuz-lossy', 'youtube', 'tido-lossy'];
-    var HQ_LANES = { 'neptune': true, 'qobuz-hq': true, 'tido-hq': true, 'netease-hq': true };
+    // NetEase FLAC answers in ~0.5-2 s; Tido (Tidal) is slow/unstable with Monochrome fallback.
+    // Lossy rescue: JioSaavn answers in ~0.5-1.5 s, then NetEase, YouTube, Tido.
+    var HQ_ORDER = ['neptune', 'netease-hq', 'tido-hq', 'jiosaavn', 'netease-lossy', 'youtube', 'tido-lossy'];
+    var LOSSY_ORDER = ['jiosaavn', 'netease-lossy', 'youtube', 'tido-lossy'];
+    var HQ_LANES = { 'neptune': true, 'tido-hq': true, 'netease-hq': true };
     var ENGINES = {
       adaptive: {
         key: 'adaptive', label: 'Nuvola Adaptive',
@@ -3846,11 +3749,11 @@ var NC_BRIDGES = (function () {
     };
     var DEFAULT_CAPS = {
       neptune: 3500,
-      'qobuz-hq': 12000, 'qobuz-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
+      'tido-hq': 7000, 'tido-lossy': 4000,
       'netease-hq': 4000, 'netease-lossy': 3500, jiosaavn: 3000, youtube: 6000
     };
     var ENGINE_CAPS = {
-      lossy: { 'qobuz-lossy': 6000, 'tido-lossy': 5000, 'netease-lossy': 5000, jiosaavn: 4500, youtube: 9000 }
+      lossy: { 'tido-lossy': 5000, 'netease-lossy': 5000, jiosaavn: 4500, youtube: 9000 }
     };
 
     // Old names stay valid: "Nuvola Smart" -> Adaptive, "Tigro · HQ" -> HQ,
@@ -3965,7 +3868,7 @@ var NC_BRIDGES = (function () {
     // A cached address is valid only for the same enabled sources: turning a source
     // off must not keep serving its cached answer.
     function sourceMask() {
-      return ['qobuz', 'tido', 'netease', 'jiosaavn', 'ytm', 'ytv'].map(function (name) {
+      return ['tido', 'netease', 'jiosaavn', 'ytm', 'ytv'].map(function (name) {
         var key = 'enable_' + name;
         return settingOn(key, true) ? '1' : '0';
       }).join('');
@@ -4065,19 +3968,19 @@ var NC_BRIDGES = (function () {
       } catch (ignored) {}
     }
     // Expected lane time (ms) before a real measurement exists.
-    var SPEED = { neptune: 1500, 'netease-hq': 2500, 'qobuz-hq': 8000, 'tido-hq': 6500,
-      jiosaavn: 1500, 'netease-lossy': 3000, 'qobuz-lossy': 4500, youtube: 5000, 'tido-lossy': 5000 };
+    var SPEED = { neptune: 1500, 'netease-hq': 2500, 'tido-hq': 6500,
+      jiosaavn: 1500, 'netease-lossy': 3000, youtube: 5000, 'tido-lossy': 5000 };
     function order(lanes) {
       loadBad();
       var now = Date.now(), goodMs = {};
       good.forEach(function (g) { goodMs[g.lane] = g.ms; });
       // HQ-first engines keep HQ lanes ahead of lossy ones, but a lane that just failed
       // (full cap used) moves behind EVERY fresh lane, lossy rescue included: a dead or
-      // timing-out Qobuz (8-10 s) must not hold the lossy answer back for 90-180 s.
+      // timing-out lane must not hold the lossy answer back for 90-180 s.
       var hqFirst = lanes.length > 0 && NC_ENGINES.isHqLane(lanes[0]) === true;
       function kind(l) { var hq = NC_ENGINES.isHqLane(l) === true; return hqFirst ? (hq ? 0 : 1) : (hq ? 1 : 0); }
       // Fastest lanes in front: measured lane time when the lane answered, the expected
-      // time otherwise. A slow lane that answered once (Qobuz at 7 s) no longer jumps
+      // time otherwise. A slow lane that answered once no longer jumps
       // ahead of a fast untried lane (NetEase at 2.5 s); a failed lane stays behind.
       function isBad(l) { return !!(bad[l] && bad[l] > now); }
       function eta(l) { return goodMs[l] != null ? goodMs[l] : (SPEED[l] || 3000); }
@@ -4117,9 +4020,9 @@ var NC_BRIDGES = (function () {
     // catalogues need ~2 s). With a cap of 2450 ms (one failure) the catalogue search
     // got 950 ms, timed out, counted as a second failure (cap 1750 ms) and then answered
     // BUDGET_EXHAUSTED with no request at all, so JioSaavn AAC played where NetEase FLAC
-    // exists. Qobuz needs its 6-9 s window; Tido needs its host + fallback time.
-    var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'tido-lossy': 2400, 'qobuz-lossy': 3000,
-      'netease-hq': 4000, 'qobuz-hq': 10000, 'tido-hq': 4000 };
+    // exists. Tido needs its host + fallback time.
+    var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'tido-lossy': 2400,
+      'netease-hq': 4000, 'tido-hq': 4000 };
     function load() {
       if (loaded) return;
       loaded = true;
@@ -4296,7 +4199,7 @@ var NC_BRIDGES = (function () {
   }
   var SOURCE_NAME = {
     'neptune': 'Nalivy Neptune',
-    'qobuz-hq': 'Qobuz', 'qobuz-lossy': 'Qobuz', 'tido-hq': 'Tido', 'tido-lossy': 'Tido',
+    'tido-hq': 'Tido', 'tido-lossy': 'Tido',
     'netease-hq': 'NetEase', 'netease-lossy': 'NetEase',
     'jiosaavn': 'JioSaavn', 'youtube': 'YouTube'
   };
@@ -4304,7 +4207,6 @@ var NC_BRIDGES = (function () {
   // must not take a slice of the time budget.
   function laneEnabled(lane) {
     if (lane === 'neptune') return settingOn('enable_neptune', true);
-    if (lane === 'qobuz-hq' || lane === 'qobuz-lossy') return settingOn('enable_qobuz', true);
     if (lane === 'tido-hq' || lane === 'tido-lossy') return settingOn('enable_tido', true);
     if (lane === 'netease-hq' || lane === 'netease-lossy') return settingOn('enable_netease', true);
     if (lane === 'jiosaavn') return settingOn('enable_jiosaavn', true);
@@ -4314,8 +4216,6 @@ var NC_BRIDGES = (function () {
   function runLane(lane, track, till, forDownload, engine) {
     if (till - Date.now() < 400) return null;
     if (lane === 'neptune') return settingOn('enable_neptune', true) ? NC_BRIDGES.neptune(track, till) : null;
-    if (lane === 'qobuz-hq') return settingOn('enable_qobuz', true) ? NC_BRIDGES.qobuzHq(track, till) : null;
-    if (lane === 'qobuz-lossy') return settingOn('enable_qobuz', true) ? NC_BRIDGES.qobuzLossy(track, till) : null;
     if (lane === 'tido-hq') return settingOn('enable_tido', true) ? NC_BRIDGES.tidoHq(track, till) : null;
     if (lane === 'tido-lossy') return settingOn('enable_tido', true) ? NC_BRIDGES.tidoLossy(track, till) : null;
     if (lane === 'netease-hq') return neteaseResolve(track, false, till, forDownload, false);
@@ -4456,8 +4356,8 @@ var NC_BRIDGES = (function () {
     // HQ modes give the FLAC/Hi-Res lanes a bounded window; lossy lanes run after it.
     // Keep a small slice of the call budget for the lossy lanes: when the song has no
     // FLAC (or the catalogue match fails) it must still play in AAC/MP3. The slice is
-    // one lossy lane only: a big reserve steals time from the FLAC lanes (Qobuz can
-    // answer in 7-9 s), and then a song with FLAC falls back to lossy for nothing.
+    // one lossy lane only: a big reserve steals time from the FLAC lanes, and then
+    // a song with FLAC falls back to lossy for nothing.
     var lossyLeft = 0;
     for (var c = 0; c < order.length; c++) if (!NC_ENGINES.isHqLane(order[c])) lossyLeft++;
     var total = Math.max(0, deadline - start);
@@ -4467,7 +4367,7 @@ var NC_BRIDGES = (function () {
       lossyReserve = Math.min(lossyReserve, Math.max(0, total - 2600));
     }
     // Useful minimum time for each lossy lane (search + stream).
-    var lossyMin = { 'netease-lossy': 2600, 'jiosaavn': 2400, 'qobuz-lossy': 4800, 'youtube': 3200, 'tido-lossy': 2500 };
+    var lossyMin = { 'netease-lossy': 2600, 'jiosaavn': 2400, 'youtube': 3200, 'tido-lossy': 2500 };
     var skippedLossy = [];
     var windowEnd = engine.hqWindow > 0 ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
     var lanesTried = 0;
@@ -4486,10 +4386,10 @@ var NC_BRIDGES = (function () {
       var left = limit - Date.now();
       if (hqLane && sameLeft > 1) {
         // Keep a slice of the HQ window for the HQ lanes that come after this one: a slow
-        // lane (Qobuz answers in 5-9 s) must not starve the faster FLAC lanes (NetEase,
-        // Tido), especially when the host gives a short budget for a picked song.
+        // lane must not starve the faster FLAC lanes (NetEase, Tido), especially when the
+        // host gives a short budget for a picked song.
         // 900 ms per later HQ lane, and at least 2200 ms for this lane when the window allows:
-        // with a short picked-song budget the first lane (Neptune, then Qobuz) still gets a
+        // with a short picked-song budget the first lane (Neptune) still gets a
         // real slice instead of a 900 ms stub that cannot finish.
         var reserve = Math.min((sameLeft - 1) * 900, Math.max(0, left - 2200));
         till = Math.min(till, limit - reserve);
@@ -4528,9 +4428,7 @@ var NC_BRIDGES = (function () {
         // NetEase 2 s) rested the lane and after one song all HQ lanes fell behind lossy.
         var used = Date.now() - laneStart;
         if (used >= cap - 400 || !hqLane) NC_ADAPT.observe(lane, used, false);
-        // A Qobuz transport timeout ends at ~8 s, below its 10 s cap: a slow miss rests
-        // the lane 3 minutes, so the next song does not wait for it again.
-        if (used >= cap - 400 || (lane === 'qobuz-hq' && used >= 4500)) NC_LANE_RANK.failed(lane, used >= 4000);
+        if (used >= cap - 400) NC_LANE_RANK.failed(lane, used >= 4000);
         continue;
       }
       NC_ADAPT.observe(lane, Date.now() - laneStart, true);
@@ -4543,7 +4441,7 @@ var NC_BRIDGES = (function () {
       if (!hqLane && settingOn('qualityFirst', true) && deadline - Date.now() >= 4000) {
         var upgraded = null, upgradedLane = '';
         var probeEnd = Math.min(deadline, Date.now() + 7000);
-        var hqCandidates = ['neptune', 'netease-hq', 'qobuz-hq', 'tido-hq'];
+        var hqCandidates = ['neptune', 'netease-hq', 'tido-hq'];
         for (var qi = 0; qi < hqCandidates.length; qi++) {
           var qlane = hqCandidates[qi];
           if (!laneEnabled(qlane)) continue;
@@ -4580,7 +4478,7 @@ var NC_BRIDGES = (function () {
     // them (usually YouTube). If those failed fast (YouTube rate cap, empty answer), the
     // time is still there: give it to the skipped lossy lanes, cheapest need first.
     if (skippedLossy.length && deadline - Date.now() >= 1600) {
-      var rescueOrder = ['jiosaavn', 'netease-lossy', 'tido-lossy', 'qobuz-lossy'];
+      var rescueOrder = ['jiosaavn', 'netease-lossy', 'tido-lossy'];
       for (var ri = 0; ri < rescueOrder.length; ri++) {
         var rl = rescueOrder[ri];
         if (skippedLossy.indexOf(rl) < 0 || !laneEnabled(rl)) continue;
@@ -4628,8 +4526,8 @@ var NC_BRIDGES = (function () {
     var small = quality === 'small' || quality === 'high';
     var lossyFirst = small || !(engine.hqWindow > 0);
     var order = NC_LANE_RANK.order(lossyFirst
-      ? ['qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']
-      : ['qobuz-hq', 'netease-hq', 'tido-hq', 'qobuz-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']);
+      ? ['tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']
+      : ['netease-hq', 'tido-hq', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']);
     var files = [], seen = {};
     for (var i = 0; i < order.length && files.length < 10; i++) {
       if (deadline - Date.now() < 1200) break;
@@ -4666,7 +4564,7 @@ var NC_BRIDGES = (function () {
     // starts. One probe batch marks dead/slow lanes before the first song.
     try {
       var w = NC_BRIDGES.warm({
-        qobuz: settingOn('enable_qobuz', true), tido: settingOn('enable_tido', true),
+        tido: settingOn('enable_tido', true),
         netease: settingOn('enable_netease', true), neptune: settingOn('enable_neptune', true)
       });
       if (w) {
@@ -4676,7 +4574,7 @@ var NC_BRIDGES = (function () {
         }
       }
     } catch (ignored) {}
-    return { live: true, detail: 'Neptune, Qobuz, Tido, NetEase, JioSaavn, YTM, YTV' };
+    return { live: true, detail: 'Neptune, Tido, NetEase, JioSaavn, YTM, YTV' };
   });
 
   /* ── NC_EVENTS · Smart Queue snapshots and settings changes ──────────────────────── */
