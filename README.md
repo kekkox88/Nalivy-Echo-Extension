@@ -1,14 +1,15 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.42, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.43, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
+- Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
 - Tido (HQ FLAC / lossy AAC, Tidal catalogue, with Monochrome fallback)
 - NetEase (HQ FLAC / lossy AAC-MP3)
 - JioSaavn (lossy AAC/MP3)
-- YouTube Music and YouTube Video (lossy AAC/Opus; YouTube Video needs a
-  `youtube:video:<id>` URI from the metadata track).
+- YouTube Music (lossy AAC/Opus). YouTube Video is off: Echo Neptune has no
+  pipe extractor.
 
 Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
 Arcod is no longer in this extension (it is a separate extension in Nalivy).
@@ -43,9 +44,9 @@ adds one:
   - Matching is strict on artist: a song with the right title by another artist is
     never played. Duration is compared when known.
   - Lane order (`laneOrder`): fastest lanes first. In HQ-first engines all HQ lanes come first
-    (Neptune, NetEase HQ, Tido HQ), then the lossy lanes (JioSaavn, NetEase lossy,
-    YouTube Music/Video, Tido lossy). No lossy lane can use the HQ budget before a FLAC answer.
-    Lossy engines: JioSaavn, NetEase lossy, YouTube Music/Video, Tido lossy:
+    (Neptune, NetEase HQ, Deezer HQ, Tido HQ), then the lossy lanes (JioSaavn, NetEase lossy,
+    Deezer lossy, YouTube Music, Tido lossy). No lossy lane can use the HQ budget before a FLAC answer.
+    Lossy engines: JioSaavn, NetEase lossy, Deezer lossy, YouTube Music, Tido lossy:
     the 320 kbps AAC/MP3 lanes come first, then YouTube Opus (~160 kbps, best quality
     per byte) as fallback.
   - Echo injects the network state. It is exposed as `myspoti.network.metered`
@@ -76,8 +77,9 @@ by Echo Neptune. The value points to `icon.png` in this public repository.
   Stream Quality pick the engine. highest = Nuvola HQ, medium = Nuvola Adaptive,
   lowest = Nuvola Lossy. On Wi-Fi the unmetered value wins when it is not "off".
 - Song cache
-- One switch per source (Tido, NetEase, JioSaavn, YouTube Music, YouTube Video), all on
-  by default. Tido also falls back to Monochrome (Tidal catalogue) and NetEase/Meting.
+- One switch per source (Deezer, Tido, NetEase, JioSaavn, YouTube Music), all on by default.
+  Tido also falls back to Monochrome (Tidal catalogue) and NetEase/Meting. YouTube Video is off:
+  Echo Neptune has no pipe extractor.
 - Debug log
 
 Smart Queue is off in Echo: Echo gives no hook to prepare the next queue song.

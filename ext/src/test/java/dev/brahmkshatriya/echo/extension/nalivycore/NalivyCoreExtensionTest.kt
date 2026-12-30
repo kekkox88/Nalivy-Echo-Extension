@@ -17,25 +17,24 @@ class NalivyCoreExtensionTest {
     @Test
     fun laneOrderPutsHqLanesBeforeLossy() {
         val hq = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_ADAPTIVE)
-        // Fastest lanes first: Neptune (instant miss for other artists), NetEase FLAC, Tido FLAC.
+        // Fastest lanes first: Neptune (instant miss for other artists), NetEase FLAC, Deezer FLAC, Tido FLAC.
         assertEquals("neptune", hq.split(",").first())
         // Every HQ lane comes before every lossy lane in HQ-first engines.
         val lanes = hq.split(",")
         val firstLossy = lanes.indexOfFirst { it != "neptune" && !it.endsWith("-hq") }
-        assertEquals(3, firstLossy)
-        assertEquals(listOf("neptune", "netease-hq", "tido-hq"), lanes.take(3))
-        assertEquals("jiosaavn", lanes[3])
+        assertEquals(4, firstLossy)
+        assertEquals(listOf("neptune", "netease-hq", "deezer-hq", "tido-hq"), lanes.take(4))
+        assertEquals("jiosaavn", lanes[4])
         assertEquals(true, hq.indexOf("youtube") > hq.indexOf("tido-hq"))
         assertEquals(true, hq.indexOf("jiosaavn") > hq.indexOf("tido-hq"))
-        assertEquals(false, hq.contains("qobuz-hq"))
-        assertEquals(false, hq.contains("qobuz-lossy"))
+        assertEquals(true, hq.indexOf("deezer-hq") < hq.indexOf("tido-hq"))
         val lossy = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_LOSSY)
-        // Fastest lossy lane first: JioSaavn, then NetEase, YouTube, Tido.
+        // Fastest lossy lane first: JioSaavn, then NetEase, Deezer, YouTube, Tido.
         assertEquals("jiosaavn", lossy.split(",").first())
-        assertEquals(true, lossy.indexOf("netease-lossy") < lossy.indexOf("youtube"))
+        assertEquals(true, lossy.indexOf("netease-lossy") < lossy.indexOf("deezer-lossy"))
+        assertEquals(true, lossy.indexOf("deezer-lossy") < lossy.indexOf("youtube"))
         assertEquals(true, lossy.indexOf("youtube") < lossy.indexOf("tido-lossy"))
-        assertEquals(false, lossy.contains("qobuz-lossy"))
-        // YouTube Video is part of the YouTube lane (enable_ytv default on).
+        // YouTube Video is off in Echo: the YouTube lane stays but enable_ytv is false.
         assertEquals(true, hq.contains("youtube"))
         assertEquals(true, lossy.contains("youtube"))
         // Colibrì is the lossy data saver.

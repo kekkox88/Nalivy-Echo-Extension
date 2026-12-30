@@ -39,8 +39,9 @@ import java.util.logging.Logger
  *
  * Audio provider extension. It runs the Nalivy Core script (main.js, same code as
  * Nalivy Modular Edition) on Rhino and exposes the approved sources:
- * Tido (Tidal catalogue) with Monochrome fallback, NetEase, JioSaavn,
- * YouTube Music and YouTube Video (when the metadata track carries a youtube:video ID).
+ * Deezer (Eclipse personal manifests), Tido (Tidal catalogue) with Monochrome fallback,
+ * NetEase, JioSaavn and YouTube Music. YouTube Video is off: Echo Neptune has no
+ * pipe extractor.
  *
  * How it is used:
  * - With the Combine extension: pick a metadata extension, then pick Nalivy Core
@@ -137,11 +138,11 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
         ),
         SettingSwitch("Song cache", "cacheSongs", "Reuses the audio address already found for a song for a few minutes.", true),
         SettingSwitch("First Available", "firstAvailable", "Asks a backup source only when needed: no parallel backup search (Tido fallback searches run only if the first request finds nothing).", false),
+        SettingSwitch("Deezer · HQ and lossy", "enable_deezer", "Use Deezer (Eclipse personal manifests) for HQ (FLAC) and lossy (MP3 320) audio.", true),
         SettingSwitch("Tido · HQ and lossy", "enable_tido", "Use Tido for HQ (FLAC) and lossy (AAC) audio, with Monochrome (Tidal catalogue) and NetEase/Meting fallbacks.", true),
         SettingSwitch("NetEase · HQ and lossy", "enable_netease", "Use NetEase for FLAC (HQ) and AAC/MP3 (lossy) audio.", true),
         SettingSwitch("JioSaavn · lossy AAC/MP3", "enable_jiosaavn", "Use JioSaavn for lossy AAC/MP3 audio.", true),
         SettingSwitch("YouTube Music · lossy AAC/Opus", "enable_ytm", "Use YouTube Music for lossy AAC and OPUS audio.", true),
-        SettingSwitch("YouTube Video · lossy AAC/Opus", "enable_ytv", "Use YouTube Video for lossy AAC and OPUS audio when the metadata track has a youtube:video ID.", true),
         SettingSwitch("Debug log", "debugLogs", "Writes extra diagnostic lines to the log.", false)
     )
 
@@ -167,9 +168,11 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             "b63Profile" -> "default"
             "adaptiveSwitch" -> "true"
             "debugLogs" -> (s?.getBoolean("debugLogs") ?: false).toString()
-            "cacheSongs", "enable_tido", "enable_netease", "enable_jiosaavn", "enable_ytm", "enable_ytv" ->
+            "cacheSongs", "enable_deezer", "enable_tido", "enable_netease", "enable_jiosaavn", "enable_ytm" ->
                 (s?.getBoolean(key) ?: true).toString()
             "firstAvailable" -> (s?.getBoolean("firstAvailable") ?: false).toString()
+            // YouTube Video needs the Nalivy pipe extractor, which Echo Neptune does not have.
+            "enable_ytv" -> "false"
             // Explicit lane order for Echo: reliable and exact first, then the other lanes.
             "laneOrder" -> laneOrderFor(
                 if (followEchoQuality()) engineForEchoQuality(echoQuality())
@@ -413,18 +416,18 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
         /**
          * Lane order sent to main.js as the optional "laneOrder" setting. Fastest lanes first.
          * HQ-first engines: Nalivy Neptune first (instant miss for other artists), then NetEase
-         * FLAC (~0.5-2 s) and Tido HQ (Tidal catalogue, Monochrome fallback); lossy rescue
-         * after them (JioSaavn ~0.5-1.5 s, NetEase, YouTube Music/Video, Tido), so no lossy
-         * lane uses the HQ budget before a FLAC answer.
-         * Lossy engines: JioSaavn AAC/MP3 (~0.5-1.5 s), NetEase 320,
-         * YouTube Music/Video (Opus), Tido lossy.
+         * FLAC (~0.5-2 s), Deezer FLAC (Eclipse manifests) and Tido HQ (Tidal catalogue,
+         * Monochrome fallback); lossy rescue after them (JioSaavn ~0.5-1.5 s, NetEase,
+         * Deezer, YouTube Music, Tido), so no lossy lane uses the HQ budget before a FLAC answer.
+         * Lossy engines: JioSaavn AAC/MP3 (~0.5-1.5 s), NetEase 320, Deezer MP3 320,
+         * YouTube Music (Opus), Tido lossy.
          */
         fun laneOrderFor(engine: String?): String {
             val e = engine.orEmpty().lowercase(Locale.ROOT)
             return if (e.contains("lossy") || e.contains("colibr"))
-                "jiosaavn,netease-lossy,youtube,tido-lossy"
+                "jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
             else
-                "neptune,netease-hq,tido-hq,jiosaavn,netease-lossy,youtube,tido-lossy"
+                "neptune,netease-hq,deezer-hq,tido-hq,jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
         }
 
         /** Echo stream_quality value -> Nalivy engine. Echo default is medium. */
