@@ -17,17 +17,18 @@ class NalivyCoreExtensionTest {
     @Test
     fun laneOrderPutsHqLanesBeforeLossy() {
         val hq = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_ADAPTIVE)
-        // Fastest lanes first: Neptune (instant miss for other artists), NetEase FLAC, Deezer FLAC, Tido FLAC.
+        // Fastest lanes first: Neptune (instant miss for other artists), NetEase FLAC, Deezer FLAC, Arcod FLAC, Tido FLAC.
         assertEquals("neptune", hq.split(",").first())
         // Every HQ lane comes before every lossy lane in HQ-first engines.
         val lanes = hq.split(",")
         val firstLossy = lanes.indexOfFirst { it != "neptune" && !it.endsWith("-hq") }
-        assertEquals(4, firstLossy)
-        assertEquals(listOf("neptune", "netease-hq", "deezer-hq", "tido-hq"), lanes.take(4))
-        assertEquals("jiosaavn", lanes[4])
+        assertEquals(5, firstLossy)
+        assertEquals(listOf("neptune", "netease-hq", "deezer-hq", "arcod-hq", "tido-hq"), lanes.take(5))
+        assertEquals("jiosaavn", lanes[5])
         assertEquals(true, hq.indexOf("youtube") > hq.indexOf("tido-hq"))
         assertEquals(true, hq.indexOf("jiosaavn") > hq.indexOf("tido-hq"))
-        assertEquals(true, hq.indexOf("deezer-hq") < hq.indexOf("tido-hq"))
+        assertEquals(true, hq.indexOf("deezer-hq") < hq.indexOf("arcod-hq"))
+        assertEquals(true, hq.indexOf("arcod-hq") < hq.indexOf("tido-hq"))
         val lossy = NalivyCoreExtension.laneOrderFor(NalivyCoreExtension.ENGINE_LOSSY)
         // Fastest lossy lane first: JioSaavn, then NetEase, Deezer, YouTube, Tido.
         assertEquals("jiosaavn", lossy.split(",").first())

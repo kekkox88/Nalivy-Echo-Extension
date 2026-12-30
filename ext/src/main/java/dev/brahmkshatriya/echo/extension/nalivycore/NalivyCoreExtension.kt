@@ -139,6 +139,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
         SettingSwitch("Song cache", "cacheSongs", "Reuses the audio address already found for a song for a few minutes.", true),
         SettingSwitch("First Available", "firstAvailable", "Asks a backup source only when needed: no parallel backup search (Tido fallback searches run only if the first request finds nothing).", false),
         SettingSwitch("Deezer · HQ and lossy", "enable_deezer", "Use Deezer (Eclipse personal manifests) for HQ (FLAC) and lossy (MP3 320) audio.", true),
+        SettingSwitch("Arcod · HQ FLAC", "enable_arcod", "Use Arcod (arcod.xyz) for HQ (FLAC) audio: quality 27 first, then 7.", true),
         SettingSwitch("Tido · HQ and lossy", "enable_tido", "Use Tido for HQ (FLAC) and lossy (AAC) audio, with Monochrome (Tidal catalogue) and NetEase/Meting fallbacks.", true),
         SettingSwitch("NetEase · HQ and lossy", "enable_netease", "Use NetEase for FLAC (HQ) and AAC/MP3 (lossy) audio.", true),
         SettingSwitch("JioSaavn · lossy AAC/MP3", "enable_jiosaavn", "Use JioSaavn for lossy AAC/MP3 audio.", true),
@@ -168,7 +169,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             "b63Profile" -> "default"
             "adaptiveSwitch" -> "true"
             "debugLogs" -> (s?.getBoolean("debugLogs") ?: false).toString()
-            "cacheSongs", "enable_deezer", "enable_tido", "enable_netease", "enable_jiosaavn", "enable_ytm" ->
+            "cacheSongs", "enable_deezer", "enable_arcod", "enable_tido", "enable_netease", "enable_jiosaavn", "enable_ytm" ->
                 (s?.getBoolean(key) ?: true).toString()
             "firstAvailable" -> (s?.getBoolean("firstAvailable") ?: false).toString()
             // YouTube Video needs the Nalivy pipe extractor, which Echo Neptune does not have.
@@ -427,7 +428,7 @@ class NalivyCoreExtension : ExtensionClient, TrackClient, SearchFeedClient,
             return if (e.contains("lossy") || e.contains("colibr"))
                 "jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
             else
-                "neptune,netease-hq,deezer-hq,tido-hq,jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
+                "neptune,netease-hq,deezer-hq,arcod-hq,tido-hq,jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
         }
 
         /** Echo stream_quality value -> Nalivy engine. Echo default is medium. */

@@ -1,10 +1,11 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.44, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.45, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
+- Arcod (HQ FLAC, public server arcod.xyz, quality 27 then 7)
 - Tido (HQ FLAC / lossy AAC, Tidal catalogue, with Monochrome fallback)
 - NetEase (HQ FLAC / lossy AAC-MP3)
 - JioSaavn (lossy AAC/MP3)
@@ -16,7 +17,6 @@ Matching (1.3.44) is cross-script: pinyin (6722 common hanzi), Cyrillic
 Latin metadata across Deezer, Tido, NetEase, JioSaavn and YTM.
 
 Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
-Arcod is no longer in this extension (it is a separate extension in Nalivy).
 
 ## How it works
 

@@ -3808,8 +3808,99 @@ var NC_BRIDGES = (function () {
       });
     return { log: 'took=' + (Date.now() - t0) + 'ms ' + rows.join(' ') + (anyOk ? '' : ' cold-start'), slow: slow, coldStart: !anyOk };
   }
+  // ── Arcod HQ lane (arcod.xyz, public server, no token) ───────────────────────────
+  // Search /api/search?q= then /api/player/stream/<id>?quality=27 (Hi-Res) and 7 (CD).
+  // Same recording matcher as the other bridges; cooldown shares nc_bridge_cool_v1.
+  function resolveArcod(track, deadline) {
+    var arcodStart = Date.now();
+    if (cooled('arcod')) { try { myspoti.log('[NC-ARCOD] result=cooldown'); } catch (ignored) {} return null; }
+    if (deadline - Date.now() < 1800) return null;
+    function itemsOf(body) {
+      var d = body && body.data || body || {};
+      var t = d.tracks || d.items || d.results || [];
+      if (t && t.items) t = t.items;
+      return Object.prototype.toString.call(t) === '[object Array]' ? t : [];
+    }
+    function artistOf(it) {
+      var a = it && (it.performer || it.artist || it.artists || it.artistNames || '');
+      if (typeof a === 'string') return a;
+      if (Object.prototype.toString.call(a) === '[object Array]') {
+        return a.map(function (x) { return typeof x === 'string' ? x : (x && x.name) || ''; }).filter(Boolean).join(' ');
+      }
+      return a && a.name || '';
+    }
+    var rows = null;
+    var tries = [queryOf(track), queryTight(track)];
+    for (var s = 0; s < tries.length && !rows; s++) {
+      var q = clean(tries[s]);
+      if (!q || (s > 0 && q === clean(tries[0]))) continue;
+      if (deadline - Date.now() < 1800) break;
+      var search = httpJson('https://arcod.xyz/api/search?' + query({ q: q, limit: 20 }), deadline, null, 2300);
+      if (!search.data) {
+        var st = Number(search.status) || 0;
+        if (st === 429) { coolDown('arcod', coolAfter(429, search, 60000)); break; }
+        if (st === 401 || st === 403 || st >= 500 || st === 0) { coolDown('arcod', coolAfter(st, search, 300000)); break; }
+        continue;
+      }
+      rows = itemsOf(search.data);
+    }
+    if (!rows || !rows.length) {
+      try { myspoti.log('[NC-ARCOD] result=miss stage=search ms=' + (Date.now() - arcodStart)); } catch (ignored) {}
+      return null;
+    }
+    var normalized = [];
+    for (var i = 0; i < rows.length && i < 20; i++) {
+      var it = rows[i];
+      if (!it || it.id == null || !(it.title || it.name)) continue;
+      normalized.push({
+        id: String(it.id), title: String(it.title || it.name), artist: artistOf(it),
+        album: typeof it.album === 'string' ? it.album : (it.album && it.album.title) || '',
+        duration: Number(it.duration || 0), isrc: it.isrc || it.isrcCode || '',
+        version: it.version || it.title_version || ''
+      });
+    }
+    var matches = pick(track, normalized);
+    if (!matches.length) {
+      try { myspoti.log('[NC-ARCOD] result=miss stage=match candidates=' + normalized.length + ' ms=' + (Date.now() - arcodStart)); } catch (ignored) {}
+      return null;
+    }
+    var qualities = ['27', '7'];
+    var bad = {};
+    for (var m = 0; m < matches.length && m < 3 && deadline - Date.now() > 900; m++) {
+      if (bad.stream) break;
+      var id = matches[m].item.id;
+      for (var qi = 0; qi < qualities.length && deadline - Date.now() > 900; qi++) {
+        var quality = qualities[qi];
+        var stream = httpJson('https://arcod.xyz/api/player/stream/' + encodeURIComponent(id) + '?' + query({ quality: quality }), deadline, null, 3000);
+        if (stream.status === 429) { coolDown('arcod', coolAfter(429, stream)); bad.stream = true; break; }
+        if (stream.status === 401 || stream.status === 403 || stream.status >= 500 || stream.status === 0) { coolDown('arcod', coolAfter(stream.status, stream, 300000)); bad.stream = true; break; }
+        var d = stream.data;
+        if (!d || !d.url) continue;
+        if (d.encrypted === true || d.sample === true || d.preview === true) continue;
+        if (/\.mpd(?:[?#]|$)/i.test(String(d.url))) continue;
+        var mime = clean(d.mimeType || d.mime_type || '').toLowerCase();
+        if (mime && mime.indexOf('audio/flac') < 0) continue;
+        var url = allowedUrl(d.url, 'Arcod');
+        if (!url) continue;
+        var out = { url: url, codec: 'flac', format: 'flac', provider: 'Arcod', isrcMatched: matches[m].isrcMatched === true };
+        var depth = Number(d.bitDepth || 0), rate = Number(d.sampleRate || 0);
+        if (depth >= 8 && depth <= 32) out.bitDepth = Math.round(depth);
+        if (rate >= 8000 && rate <= 768000) out.sampleRate = Math.round(rate);
+        var at = Number(d.expiresAt || 0) || 0;
+        out.expiresInMs = at > 0 ? Math.max(0, Math.min(600000, Math.round(at * 1000 - Date.now() - 15000))) : 300000;
+        var dur = Number(track && track.durationMs || 0);
+        if (dur > 0) out.durationMs = Math.round(dur);
+        try { myspoti.log('[NC-ARCOD] result=found quality=' + quality + ' ms=' + (Date.now() - arcodStart)); } catch (ignored) {}
+        return out;
+      }
+    }
+    try { myspoti.log('[NC-ARCOD] result=miss stage=stream ms=' + (Date.now() - arcodStart)); } catch (ignored) {}
+    return null;
+  }
+
   return {
     neptune: function (track, deadline) { return resolveNeptune(track, deadline); },
+    arcodHq: function (track, deadline) { return resolveArcod(track, deadline); },
     deezerHq: function (track, deadline) { return resolveDeezer(DEEZER_HQ, track, deadline); },
     deezerLossy: function (track, deadline) { return resolveDeezer(DEEZER_LOSSY, track, deadline); },
     tidoHq: function (track, deadline) { return resolveTido(TIDO_HQ, track, deadline); },
@@ -3819,8 +3910,8 @@ var NC_BRIDGES = (function () {
 })();
 
 /* ── Nalivy Core layer: Deezer, Tido/Monochrome bridges (HQ FLAC + lossy), NetEase (HQ FLAC + lossy),
- *    JioSaavn (lossy AAC/MP3), YTM and YTV (lossy AAC/OPUS). Arcod is its own extension
- *    (nalivy.arcod, host arcod.xyz) and is NOT called here.
+ *    JioSaavn (lossy AAC/MP3), YTM and YTV (lossy AAC/OPUS), Arcod (HQ FLAC lane, arcod.xyz,
+ *    quality 27 then 7).
  *
  *    Modules:
  *      NC_SETTINGS  settings readers (toggles, engine choice, legacy "quality")
@@ -3868,6 +3959,7 @@ var NC_BRIDGES = (function () {
     // Every lane is one of the approved sources:
     //   deezer-hq    -> Deezer HQ FLAC (Eclipse personal manifests)
     //   deezer-lossy -> Deezer lossy MP3 320
+    //   arcod-hq     -> Arcod HQ FLAC (arcod.xyz, public server, quality 27 then 7)
     //   tido-hq      -> Tido HQ FLAC (Hi-Res / lossless; NetEase/Meting + Monochrome fallbacks)
     //   tido-lossy   -> Tido lossy AAC/MP3
     //   netease-hq   -> NetEase HQ FLAC
@@ -3882,9 +3974,9 @@ var NC_BRIDGES = (function () {
     // Fastest lanes first: Neptune is an instant miss for artists outside its catalog,
     // NetEase and Deezer FLAC answer in ~0.5-2 s; Tido (Tidal) is slow/unstable with Monochrome fallback.
     // Lossy rescue: JioSaavn answers in ~0.5-1.5 s, then NetEase, Deezer, YouTube, Tido.
-    var HQ_ORDER = ['neptune', 'netease-hq', 'deezer-hq', 'tido-hq', 'jiosaavn', 'netease-lossy', 'deezer-lossy', 'youtube', 'tido-lossy'];
+    var HQ_ORDER = ['neptune', 'netease-hq', 'deezer-hq', 'arcod-hq', 'tido-hq', 'jiosaavn', 'netease-lossy', 'deezer-lossy', 'youtube', 'tido-lossy'];
     var LOSSY_ORDER = ['jiosaavn', 'netease-lossy', 'deezer-lossy', 'youtube', 'tido-lossy'];
-    var HQ_LANES = { 'neptune': true, 'deezer-hq': true, 'tido-hq': true, 'netease-hq': true };
+    var HQ_LANES = { 'neptune': true, 'deezer-hq': true, 'arcod-hq': true, 'tido-hq': true, 'netease-hq': true };
     var ENGINES = {
       adaptive: {
         key: 'adaptive', label: 'Nuvola Adaptive',
@@ -3909,7 +4001,7 @@ var NC_BRIDGES = (function () {
     };
     var DEFAULT_CAPS = {
       neptune: 3500,
-      'deezer-hq': 8000, 'deezer-lossy': 5000, 'tido-hq': 7000, 'tido-lossy': 4000,
+      'deezer-hq': 8000, 'deezer-lossy': 5000, 'arcod-hq': 7000, 'tido-hq': 7000, 'tido-lossy': 4000,
       'netease-hq': 4000, 'netease-lossy': 3500, jiosaavn: 3000, youtube: 6000
     };
     var ENGINE_CAPS = {
@@ -4028,7 +4120,7 @@ var NC_BRIDGES = (function () {
     // A cached address is valid only for the same enabled sources: turning a source
     // off must not keep serving its cached answer.
     function sourceMask() {
-      return ['deezer', 'tido', 'netease', 'jiosaavn', 'ytm', 'ytv'].map(function (name) {
+      return ['deezer', 'arcod', 'tido', 'netease', 'jiosaavn', 'ytm', 'ytv'].map(function (name) {
         var key = 'enable_' + name;
         return settingOn(key, true) ? '1' : '0';
       }).join('');
@@ -4128,7 +4220,7 @@ var NC_BRIDGES = (function () {
       } catch (ignored) {}
     }
     // Expected lane time (ms) before a real measurement exists.
-    var SPEED = { neptune: 1500, 'netease-hq': 2500, 'deezer-hq': 2500, 'tido-hq': 6500,
+    var SPEED = { neptune: 1500, 'netease-hq': 2500, 'deezer-hq': 2500, 'arcod-hq': 2500, 'tido-hq': 6500,
       jiosaavn: 1500, 'netease-lossy': 3000, 'deezer-lossy': 2000, youtube: 5000, 'tido-lossy': 5000 };
     function order(lanes) {
       loadBad();
@@ -4182,7 +4274,7 @@ var NC_BRIDGES = (function () {
     // BUDGET_EXHAUSTED with no request at all, so JioSaavn AAC played where NetEase FLAC
     // exists. Tido needs its host + fallback time.
     var LANE_FLOOR = { jiosaavn: 2400, youtube: 3200, 'netease-lossy': 2000, 'deezer-lossy': 3000, 'tido-lossy': 2400,
-      'netease-hq': 4000, 'deezer-hq': 4000, 'tido-hq': 4000 };
+      'netease-hq': 4000, 'deezer-hq': 4000, 'arcod-hq': 4000, 'tido-hq': 4000 };
     function load() {
       if (loaded) return;
       loaded = true;
@@ -4360,6 +4452,7 @@ var NC_BRIDGES = (function () {
   var SOURCE_NAME = {
     'neptune': 'Nalivy Neptune',
     'deezer-hq': 'Deezer', 'deezer-lossy': 'Deezer',
+    'arcod-hq': 'Arcod',
     'tido-hq': 'Tido', 'tido-lossy': 'Tido',
     'netease-hq': 'NetEase', 'netease-lossy': 'NetEase',
     'jiosaavn': 'JioSaavn', 'youtube': 'YouTube'
@@ -4369,6 +4462,7 @@ var NC_BRIDGES = (function () {
   function laneEnabled(lane) {
     if (lane === 'neptune') return settingOn('enable_neptune', true);
     if (lane === 'deezer-hq' || lane === 'deezer-lossy') return settingOn('enable_deezer', true);
+    if (lane === 'arcod-hq') return settingOn('enable_arcod', true);
     if (lane === 'tido-hq' || lane === 'tido-lossy') return settingOn('enable_tido', true);
     if (lane === 'netease-hq' || lane === 'netease-lossy') return settingOn('enable_netease', true);
     if (lane === 'jiosaavn') return settingOn('enable_jiosaavn', true);
@@ -4380,6 +4474,7 @@ var NC_BRIDGES = (function () {
     if (lane === 'neptune') return settingOn('enable_neptune', true) ? NC_BRIDGES.neptune(track, till) : null;
     if (lane === 'deezer-hq') return settingOn('enable_deezer', true) ? NC_BRIDGES.deezerHq(track, till) : null;
     if (lane === 'deezer-lossy') return settingOn('enable_deezer', true) ? NC_BRIDGES.deezerLossy(track, till) : null;
+    if (lane === 'arcod-hq') return settingOn('enable_arcod', true) ? NC_BRIDGES.arcodHq(track, till) : null;
     if (lane === 'tido-hq') return settingOn('enable_tido', true) ? NC_BRIDGES.tidoHq(track, till) : null;
     if (lane === 'tido-lossy') return settingOn('enable_tido', true) ? NC_BRIDGES.tidoLossy(track, till) : null;
     if (lane === 'netease-hq') return neteaseResolve(track, false, till, forDownload, false);
@@ -4605,7 +4700,7 @@ var NC_BRIDGES = (function () {
       if (!hqLane && settingOn('qualityFirst', true) && deadline - Date.now() >= 4000) {
         var upgraded = null, upgradedLane = '';
         var probeEnd = Math.min(deadline, Date.now() + 7000);
-        var hqCandidates = ['neptune', 'netease-hq', 'deezer-hq', 'tido-hq'];
+        var hqCandidates = ['neptune', 'netease-hq', 'deezer-hq', 'arcod-hq', 'tido-hq'];
         for (var qi = 0; qi < hqCandidates.length; qi++) {
           var qlane = hqCandidates[qi];
           if (!laneEnabled(qlane)) continue;
@@ -4691,7 +4786,7 @@ var NC_BRIDGES = (function () {
     var lossyFirst = small || !(engine.hqWindow > 0);
     var order = NC_LANE_RANK.order(lossyFirst
       ? ['deezer-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']
-      : ['netease-hq', 'deezer-hq', 'tido-hq', 'deezer-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']);
+      : ['netease-hq', 'deezer-hq', 'arcod-hq', 'tido-hq', 'deezer-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']);
     var files = [], seen = {};
     for (var i = 0; i < order.length && files.length < 10; i++) {
       if (deadline - Date.now() < 1200) break;
@@ -4738,7 +4833,7 @@ var NC_BRIDGES = (function () {
         }
       }
     } catch (ignored) {}
-    return { live: true, detail: 'Neptune, Deezer, Tido, NetEase, JioSaavn, YTM, YTV' };
+    return { live: true, detail: 'Neptune, Deezer, Arcod, Tido, NetEase, JioSaavn, YTM, YTV' };
   });
 
   /* ── NC_EVENTS · Smart Queue snapshots and settings changes ──────────────────────── */

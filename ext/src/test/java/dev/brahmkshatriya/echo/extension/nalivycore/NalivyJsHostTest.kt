@@ -42,7 +42,8 @@ class NalivyJsHostTest {
         assertEquals(resource, MainJs.text())
         assertTrue(MainJs.text().contains("Nuvola Adaptive"))
         assertTrue(MainJs.text().contains("myspoti.network"))
-        assertTrue(!MainJs.text().contains("enable_arcod"))
+        assertTrue(MainJs.text().contains("enable_arcod"))
+        assertTrue(MainJs.text().contains("arcod-hq"))
     }
 
     @Test
