@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.48, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.49, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
@@ -12,7 +12,7 @@ engine) and exposes its approved sources:
 - YouTube Music (lossy AAC/Opus). YouTube Video is off: Echo Neptune has no
   pipe extractor.
 
-Matching (1.3.44, 1.3.46, 1.3.47) is cross-script: pinyin (6722 common hanzi), Cyrillic
+Matching (1.3.44, 1.3.46, 1.3.47, 1.3.49) is cross-script: pinyin (6722 common hanzi), Cyrillic
 (transliteration), kana to romaji, hangul to Revised Romanization and Japanese kanji
 (reduced on/kun table) let native-script titles and artists match Latin metadata across
 Deezer, Tido, NetEase, JioSaavn and YTM.
@@ -115,7 +115,7 @@ The script still accepts the `smartQueue` setting for future use.
 
 Lane cooldown, lane ranking and the song cache stay active: the script storage
 is the SharedPreferences of this extension.
-Since 1.3.48 the lane ranking also saves the measured good lane times
+Since 1.3.49 a bracket opening/ending note (Spotify) does not relax the artist gate, and a weak artist needs duration within 4 s. Since 1.3.48 the lane ranking also saves the measured good lane times
 (`nc_lane_good_v1`, 10 minutes), so the fastest lane is tried first after a restart.
 
 - The log always gets one `[NC-LANES]` line per call (no debug setting needed): engine, result, winner, the effective lane order and the real time of each lane (`lane:ms`, `lane:skip` for a lane skipped for lack of time). Use this line to tune the expected lane times (`SPEED`) and the lane caps (`LANE_FLOOR`) with real data.

@@ -1353,15 +1353,22 @@ var NALIVY_CORE_MATCH = (function () {
     }
     if (tSim < 0.80) return null;
     // Without a wanted artist there is nothing to compare: stay neutral instead of guessing.
-    // Soundtrack/anime openings: relax artist gate (different credits across platforms).
-    var isSoundtrack = /片[頭头尾]曲|オープニング|エンディング|opening|ending|OST|soundtrack|theme song|主題曲|主题曲|插曲/i.test(wantTitle) || /片[頭头尾]曲|オープニング|エンディング|opening|ending|OST|soundtrack|theme song|主題曲|主题曲|插曲/i.test(candTitle);
+    // Opening/ending notes count only outside brackets: a Spotify annotation such as
+    // "VORTEX(《時光代理人第二季》動畫片頭曲)" must not relax the artist gate for a generic title.
+    var isSoundtrack = /片[頭头尾]曲|オープニング|エンディング|opening|ending|OST|soundtrack|theme song|主題曲|主题曲|插曲/i.test(wc) || /片[頭头尾]曲|オープニング|エンディング|opening|ending|OST|soundtrack|theme song|主題曲|主题曲|插曲/i.test(cc);
     var aSim = hasArtist(track) ? artistSim(track.artist || track.artists, cand.artists || cand.artist) : 0.7;
-    if (aSim < (isSoundtrack ? 0.1 : 0.45)) return null;
+    if (aSim < (isSoundtrack ? 0.30 : 0.45)) return null;
     var wantEd = edition(wantTitle), candEd = edition(candTitle);
     if (candEd && candEd !== wantEd) return null;
     var wd = Number(track.durationMs || 0), cd = Number(cand.durationMs || 0);
     var tol = toleranceMs(track);
-    if (wd > 0 && cd > 0 && Math.abs(wd - cd) > tol) return null;
+    if (wd > 0 && cd > 0) {
+      var durDelta = Math.abs(wd - cd);
+      if (durDelta > tol) return null;
+      // Weak artist credit (Combine title-variant rule): a same-title song by another
+      // artist is accepted only when its length is nearly the requested one.
+      if (aSim < 0.60 && durDelta > 4000) return null;
+    } else if (wd > 0 && cd <= 0 && hasArtist(track) && aSim < 0.60) return null;
     var isrcW = String(track.isrc || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     var isrcC = String(cand.isrc || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     if (isrcW && isrcC && isrcW !== isrcC) return null;
