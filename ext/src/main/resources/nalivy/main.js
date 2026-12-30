@@ -928,6 +928,19 @@ var NETEASE_FAST = (function () {
     try{myspoti.log('[NETEASE-AUDIO] route=direct result=declared-flac');}catch(ignored){}
     return {url:url,provider:'NetEase',format:'flac',duration:Number(match.duration),isrcMatched:match.matched===true,expiresInMs:Math.min(30000,(expiry-30)*1000)};
   }
+  // Meting (qijieya) is the second NetEase URL provider: when GD Studio is down,
+  // held or times out, the same matched NetEase ID can still give its FLAC (HQ)
+  // or its MP3 (lossy), with the same file probe and preview/duration guard.
+  function neteaseMetingFallback(match, track, deadline, compressedOnly) {
+    try {
+      if (typeof NC_BRIDGES === 'undefined' || !NC_BRIDGES || typeof NC_BRIDGES.neteaseMeting !== 'function') return null;
+      var out = NC_BRIDGES.neteaseMeting(match && match.id, track, deadline, compressedOnly === true);
+      if (!out) return null;
+      if (!compressedOnly && out.codec !== 'flac') return null;
+      try { myspoti.log('[NETEASE-AUDIO] route=meting result=descriptor format=' + out.codec); } catch (ignored) {}
+      return out;
+    } catch (ignored) { return null; }
+  }
   function resolve(track, forDownload, compressedOnly, smartSaver, deadline) {
     deadline=Number(deadline)||Date.now()+7500;
     function boundedRequest(url, limit, outcome) {
@@ -937,8 +950,9 @@ var NETEASE_FAST = (function () {
       return request(url,cap,outcome);
     }
     if (!track || !track.title || !recordingMatcher || !queryAlias) return null;
-    // The URL route is held (provider outage): the catalog search cannot give a stream, skip it.
-    if (sharedEvidence('netease_route_hold_v1', routeHash(), Date.now())) return null;
+    // GD Studio may be held after an outage (5xx). The catalogue and the Meting
+    // fallback still work, so the hold only skips the GD Studio URL request.
+    var routeHeld=!!sharedEvidence('netease_route_hold_v1', routeHash(), Date.now());
     var rawArtist = artistOf(track);
     if (!rawArtist) return null;
     var targetMs = Number(track.durationMs || (track.duration && track.duration * 1000) || 0);
@@ -1070,12 +1084,17 @@ var NETEASE_FAST = (function () {
         delete matchCache[oldest];
       }
     }
-    var gdHeld=!!sharedEvidence('netease_route_hold_v1',routeHash(),Date.now());
+    var gdHeld=routeHeld||!!sharedEvidence('netease_route_hold_v1',routeHash(),Date.now());
     var rootKey=transportKey(track,forDownload);
     if(rootKey&&sharedEvidence('netease_root_transport_v1',rootKey,Date.now()))return null;
     for (var j=0;j<matches.length;j++) {
-      if(gdHeld||deadline-Date.now()<300)break;
+      if(deadline-Date.now()<300)break;
       var candidateId = String(matches[j].id);
+      if(gdHeld){
+        var metingRoute=neteaseMetingFallback(matches[j],track,deadline,compressedOnly);
+        if(metingRoute)return metingRoute;
+        break;
+      }
       var urlKey=key+'|'+candidateId+'|'+requestedBr,urlHash=evidenceHash('url|'+urlKey);
       var lastMiss = urlMisses[urlKey] || 0,stamp=Date.now();
       if(!force&&((lastMiss&&stamp>=lastMiss&&stamp-lastMiss<URL_MISS_MS)||sharedEvidence('netease_url_absence_v1',urlHash,stamp))){try{myspoti.log('[NETEASE-AUDIO] result=confirmed-url-absence-cache-hit quality='+(compressedOnly?'aac':'flac'));}catch(ignored){}NC_DEV_WRITE('[WHALE268] NetEase URL: negativo in cache, nuova richiesta saltata');continue;}
@@ -1110,12 +1129,19 @@ var NETEASE_FAST = (function () {
       }
       // 5xx from the URL provider (GD Studio 521/502/520...) is a route outage: hold it 5 min,
       // like a 503, instead of asking it again on every song and every lossy pass.
-      if(urlOutcome.status===429||urlOutcome.status===503||urlOutcome.status>=500){holdNetEaseRoute(urlOutcome);break;}
+      if(urlOutcome.status===429||urlOutcome.status===503||urlOutcome.status>=500){
+        holdNetEaseRoute(urlOutcome);
+        var meting5xx=neteaseMetingFallback(matches[j],track,deadline,compressedOnly);
+        if(meting5xx)return meting5xx;
+        break;
+      }
       // One transport timeout means the GD Studio stream route is not answering: do not
       // spend the same time on other IDs or on the lossy lane for this same song.
       if(rootKey&&!d&&!urlOutcome.status&&urlOutcome.kind==='transport'&&urlOutcome.cap>=1000){
         saveEvidence('netease_root_transport_v1',rootKey,{kind:'request-transport'},20000);
         try{myspoti.log('[NETEASE-AUDIO] root=transport-exhausted next=independent-source');}catch(ignored){}
+        var metingTimeout=neteaseMetingFallback(matches[j],track,deadline,compressedOnly);
+        if(metingTimeout)return metingTimeout;
         break;
       }
       var url=d && String(d.url || '').trim();
@@ -1126,6 +1152,8 @@ var NETEASE_FAST = (function () {
         NC_DEV_WRITE('[NETEASE614] NetEase stream URL normalized to HTTPS');
       }
       if (!/^https:\/\//i.test(url)) {
+        var metingUrl=neteaseMetingFallback(matches[j],track,deadline,compressedOnly);
+        if(metingUrl)return metingUrl;
         NC_DEV_WRITE('NetEase FAST: URL assente/non HTTPS per id=' + candidateId +
           ' (risposta=' + (d ? 'presente' : 'vuota') + ')');
         // Null transport response is not a catalog/format miss.
@@ -2908,6 +2936,17 @@ var NC_YTM = (function () {
             attempts++;diag={};
             out=resolveNewPipeAudio({id:id[1]},track,end,false,true,diag);
         }
+        // Fallback when the host has no native video extraction: play the same exact
+        // video ID through the YouTube Music player API and googlevideo range checks
+        // already used by YTM. No search, no new ID, no identity relaxation.
+        if(!out&&end-Date.now()>=2500){
+            try{
+                var exactSession=session(end);
+                var exactFile=fileFor({id:id[1],name:track.title},track,end,exactSession,true,false);
+                var exactAudio=toAudio(exactFile,track);
+                if(exactAudio){exactAudio.source='YouTube · '+(exactAudio.codec==='opus'?'Opus':'AAC')+' · Nalivy';out=exactAudio;}
+            }catch(ignored){}
+        }
         try{myspoti.log('[YT-VIDEO] stage=exact result='+(out?'descriptor':'unconfirmed')+' kind='+(isVideo?'video':'episode')+' attempts='+attempts+(diag&&!out?' reason='+(diag.reason||'unconfirmed'):''));}catch(ignored){}
         return out;
     }, resolve: function(track, budgetMs, intelligentSaving) {
@@ -3504,6 +3543,25 @@ var NC_BRIDGES = (function () {
     }
     return out || null;
   }
+  // NetEase stream fallback through Meting (qijieya): ID -> 302 CDN location -> probe.
+  // br=999 is FLAC for HQ, br=320 is MP3 for the lossy lane. Same guards as Tido.
+  function neteaseMeting(id, track, deadline, lossy) {
+    var sid = clean(id);
+    if (!/^\d{1,24}$/.test(sid) || !track || deadline - Date.now() < 900) return null;
+    if (cooled('meting')) return null;
+    var br = lossy ? 320 : 999;
+    var list = metingResolve(sid, br, deadline, !!lossy);
+    var out = list ? metingTry(list, track, deadline, !!lossy) : null;
+    if (!out && metingCached(sid, br)) {
+      // The cached redirect may have expired: resolve once more without the cache.
+      metingForget(sid, br);
+      if (deadline - Date.now() > 1500) {
+        var live = metingResolve(sid, br, deadline, !!lossy, true);
+        if (live) out = metingTry(live, track, deadline, !!lossy);
+      }
+    }
+    return out || null;
+  }
   function fallbackGd(track, deadline, gdData) {
     if (gdHeld()) return null;
     if (deadline - Date.now() < 2500) return null;
@@ -4043,6 +4101,7 @@ var NC_BRIDGES = (function () {
     deezerLossy: function (track, deadline) { return resolveDeezer(DEEZER_LOSSY, track, deadline); },
     tidoHq: function (track, deadline) { return resolveTido(TIDO_HQ, track, deadline); },
     tidoLossy: function (track, deadline) { return resolveTido(TIDO_LOSSY, track, deadline); },
+    neteaseMeting: neteaseMeting,
     warm: warm
   };
 })();

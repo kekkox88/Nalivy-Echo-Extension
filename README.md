@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.49, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.50, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
@@ -9,8 +9,8 @@ engine) and exposes its approved sources:
 - Tido (HQ FLAC / lossy AAC, Tidal catalogue, with Monochrome fallback)
 - NetEase (HQ FLAC / lossy AAC-MP3)
 - JioSaavn (lossy AAC/MP3)
-- YouTube Music (lossy AAC/Opus). YouTube Video is off: Echo Neptune has no
-  pipe extractor.
+- YouTube Music (lossy AAC/Opus). YouTube Video exact IDs play through the YouTube Music
+  player API and googlevideo range checks when the host has no native video extractor.
 
 Matching (1.3.44, 1.3.46, 1.3.47, 1.3.49) is cross-script: pinyin (6722 common hanzi), Cyrillic
 (transliteration), kana to romaji, hangul to Revised Romanization and Japanese kanji
@@ -37,6 +37,15 @@ are no longer needed.
   Spotify Web API token. Search returns tracks, artists, playlists and albums; playlists, tracks,
   albums and artists open with full metadata; Home shows your playlists and the new releases;
   Library shows your playlists. Logging out clears the cookie.
+  Since v2.0.2 the bearer token comes from the Spotify Web Player page in Echo's hidden WebView
+  (`SpotifyTokenRequest`), because `open.spotify.com/get_access_token` answers 403. The sp_dc
+  cookie is sent in the page request and set by page-start JS; a page hook reads the `/api/token`
+  answer and the token answer is kept in the settings until it expires. Anonymous answers are
+  ignored.
+- **Core 1.3.50 (v2.0.3)**: when GD Studio is down, held or times out, NetEase falls back to
+  Meting (`qijieya`, br=999 FLAC / br=320 MP3) with a file probe, so NetEase FLAC tracks do not
+  fall to YTM Opus. YTV exact video IDs use the YTM player API fallback when the host does not
+  expose native video extraction (Echo / Nalivy app).
 - **Playback**: Spotify tracks play through the Nalivy Core audio lanes (`main.js`), enriched
   with ISRC and duration when Spotify is logged in. Search falls back to title/artist candidates
   when Spotify metadata is off or not available, so Combine still works when Nalivy Core is used

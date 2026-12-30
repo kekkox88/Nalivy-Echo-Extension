@@ -8,7 +8,13 @@ import dev.brahmkshatriya.echo.common.models.Date
 import dev.brahmkshatriya.echo.common.models.ImageHolder.Companion.toImageHolder
 import dev.brahmkshatriya.echo.common.models.Playlist
 import dev.brahmkshatriya.echo.common.models.Shelf
+import dev.brahmkshatriya.echo.common.helpers.WebViewRequest
+import dev.brahmkshatriya.echo.common.models.NetworkRequest
 import dev.brahmkshatriya.echo.common.models.Track
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -180,16 +186,41 @@ object SpotifyMapper {
 
 /**
  * Spotify metadata through the Web API. Login comes from Echo's login WebView: the sp_dc
- * session cookie is stored in the extension settings and exchanged for a bearer token.
+ * session cookie is stored in the extension settings.
+ *
+ * Spotify blocks `open.spotify.com/get_access_token` (403). The bearer token comes from the
+ * Web Player page itself, opened in Echo's hidden WebView (WebViewRequest.Evaluate): the page
+ * mints its own token and the page hook returns the /api/token answer. The token answer is
+ * kept in the extension settings until it expires.
  * No login: public search and explore stay off; podcasts and audio lanes still work.
  */
-class SpotifyClient(private val cookie: () -> String?) {
+class SpotifyClient(
+    private val cookie: () -> String?,
+    private val storedToken: () -> String? = { null },
+    private val saveToken: (String?) -> Unit = {},
+    private val mint: suspend () -> String? = { null }
+) {
+    /** A bearer token and its expiry, parsed from a Spotify Web Player /api/token answer. */
+    data class WebToken(val access: String, val until: Long, val clientId: String?)
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     @Volatile private var token: String? = null
     @Volatile private var tokenUntil = 0L
     @Volatile private var failedUntil = 0L
+    @Volatile private var loadedStored = false
+    private val mintLock = Mutex()
 
     fun loggedIn(): Boolean = !cookie().isNullOrBlank()
+
+    /** Clears the cached token (logout or a new account). */
+    @Synchronized
+    fun reset() {
+        token = null
+        tokenUntil = 0L
+        failedUntil = 0L
+        loadedStored = true
+        saveToken(null)
+    }
 
     private fun http(
         url: String,
@@ -235,40 +266,65 @@ class SpotifyClient(private val cookie: () -> String?) {
         }
     }
 
-    @Synchronized
-    private fun token(): String? {
-        val now = System.currentTimeMillis()
-        token?.let { if (now < tokenUntil - 60_000L) return it }
-        // A failed token request is not retried on every call: one minute of rest.
-        if (now < failedUntil) return null
-        val dc = cookie()?.trim().orEmpty()
-        val headers = linkedMapOf(
-            "Accept" to "application/json",
-            "app-platform" to "WebPlayer",
-            "Referer" to "https://open.spotify.com/"
-        )
-        if (dc.isNotBlank()) headers["Cookie"] = "sp_dc=$dc"
-        val (code, text) = http(
-            "https://open.spotify.com/get_access_token?reason=transport&productType=web_player",
-            headers = headers
-        )
-        if (code !in 200..299) { failedUntil = now + 60_000L; return null }
-        val obj = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: run {
-            failedUntil = now + 60_000L
-            null
-        } ?: return null
+    /** Parses a Spotify Web Player /api/token answer. Null when malformed or anonymous. */
+    fun parseWebToken(payload: String?, now: Long = System.currentTimeMillis()): WebToken? {
+        if (payload.isNullOrBlank()) return null
+        val obj = runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull() ?: return null
+        if (obj.bool("isAnonymous")) return null
         val access = obj.str("accessToken").ifBlank { obj.str("access_token") }
-        if (access.isBlank()) { failedUntil = now + 60_000L; return null }
-        failedUntil = 0L
-        token = access
-        tokenUntil = (obj["accessTokenExpirationTimestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+        if (access.isBlank()) return null
+        val until = (obj["accessTokenExpirationTimestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
             ?: (now + 30 * 60_000L)
-        return access
+        return WebToken(access, until, obj.str("clientId").ifBlank { null })
     }
 
-    private fun api(path: String, method: String = "GET", body: String? = null): JsonElement? {
+    /** Stores a token answer harvested from the Web Player page and persists it. */
+    @Synchronized
+    fun acceptToken(payload: String?): Boolean {
+        val parsed = parseWebToken(payload) ?: return false
+        token = parsed.access
+        tokenUntil = parsed.until
+        failedUntil = 0L
+        loadedStored = true
+        saveToken(payload)
+        return true
+    }
+
+    private fun loadStored(now: Long) {
+        if (loadedStored) return
+        loadedStored = true
+        val parsed = parseWebToken(storedToken(), now) ?: return
+        if (parsed.until > now + 60_000L) {
+            token = parsed.access
+            tokenUntil = parsed.until
+        }
+    }
+
+    private suspend fun token(): String? {
+        val now = System.currentTimeMillis()
+        token?.let { if (now < tokenUntil - 60_000L) return it }
+        loadStored(now)
+        token?.let { if (now < tokenUntil - 60_000L) return it }
+        if (now < failedUntil) return null
+        return mintLock.withLock {
+            val t = System.currentTimeMillis()
+            token?.let { if (t < tokenUntil - 60_000L) return@withLock it }
+            if (t < failedUntil || !loggedIn()) return@withLock null
+            val payload = runCatching { mint() }.getOrNull()
+            if (acceptToken(payload)) token
+            else {
+                // A failed token mint is not retried on every call: 20 s of rest.
+                failedUntil = t + 20_000L
+                null
+            }
+        }
+    }
+
+    private suspend fun api(path: String, method: String = "GET", body: String? = null): JsonElement? {
         val t = token() ?: return null
-        val (code, text) = http("https://api.spotify.com/v1$path", method, mapOf("Authorization" to "Bearer $t"), body)
+        val (code, text) = withContext(Dispatchers.IO) {
+            http("https://api.spotify.com/v1$path", method, mapOf("Authorization" to "Bearer $t"), body)
+        }
         if (code !in 200..299) return null
         if (text.isBlank()) return JsonNull
         return runCatching { json.parseToJsonElement(text) }.getOrNull()
@@ -276,7 +332,7 @@ class SpotifyClient(private val cookie: () -> String?) {
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    fun searchShelves(query: String): List<Shelf> {
+    suspend fun searchShelves(query: String): List<Shelf> {
         val root = api("/search?q=${enc(query)}&type=track,playlist,album,artist&limit=10") as? JsonObject
             ?: return emptyList()
         val shelves = ArrayList<Shelf>()
@@ -297,7 +353,7 @@ class SpotifyClient(private val cookie: () -> String?) {
         return CoreFilters.cleanShelves(shelves)
     }
 
-    private fun userPlaylistsShelf(): Shelf? {
+    private suspend fun userPlaylistsShelf(): Shelf? {
         if (!loggedIn()) return null
         val root = api("/me/playlists?limit=20") as? JsonObject ?: return null
         val items = root.arr("items").orEmpty().mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::playlist) }
@@ -306,7 +362,7 @@ class SpotifyClient(private val cookie: () -> String?) {
         )
     }
 
-    fun homeShelves(): List<Shelf> {
+    suspend fun homeShelves(): List<Shelf> {
         val shelves = ArrayList<Shelf>()
         userPlaylistsShelf()?.let { shelves.add(it) }
         val fresh = (api("/browse/new-releases?limit=20") as? JsonObject)?.obj("albums")?.arr("items").orEmpty()
@@ -317,9 +373,9 @@ class SpotifyClient(private val cookie: () -> String?) {
         return CoreFilters.cleanShelves(shelves)
     }
 
-    fun libraryShelves(): List<Shelf> = CoreFilters.cleanShelves(listOfNotNull(userPlaylistsShelf()))
+    suspend fun libraryShelves(): List<Shelf> = CoreFilters.cleanShelves(listOfNotNull(userPlaylistsShelf()))
 
-    fun loadPlaylist(id: String): Playlist? {
+    suspend fun loadPlaylist(id: String): Playlist? {
         val pid = SpotifyMapper.bare(id)
         if (pid.isBlank()) return null
         return (api("/playlists/${enc(pid)}") as? JsonObject)?.let(SpotifyMapper::playlist)
@@ -344,13 +400,13 @@ class SpotifyClient(private val cookie: () -> String?) {
         }
     }
 
-    fun loadTrack(id: String): Track? {
+    suspend fun loadTrack(id: String): Track? {
         val tid = SpotifyMapper.bare(id)
         if (tid.isBlank()) return null
         return (api("/tracks/${enc(tid)}") as? JsonObject)?.let { SpotifyMapper.track(it) }
     }
 
-    fun loadAlbum(id: String): Album? {
+    suspend fun loadAlbum(id: String): Album? {
         val aid = SpotifyMapper.bare(id)
         if (aid.isBlank()) return null
         return (api("/albums/${enc(aid)}") as? JsonObject)?.let(SpotifyMapper::album)
@@ -374,13 +430,13 @@ class SpotifyClient(private val cookie: () -> String?) {
         }
     }
 
-    fun loadArtist(id: String): Artist? {
+    suspend fun loadArtist(id: String): Artist? {
         val aid = SpotifyMapper.bare(id)
         if (aid.isBlank()) return null
         return (api("/artists/${enc(aid)}") as? JsonObject)?.let(SpotifyMapper::artist)
     }
 
-    fun artistShelves(id: String): List<Shelf> {
+    suspend fun artistShelves(id: String): List<Shelf> {
         val aid = SpotifyMapper.bare(id)
         if (aid.isBlank()) return emptyList()
         val shelves = ArrayList<Shelf>()
@@ -393,3 +449,82 @@ class SpotifyClient(private val cookie: () -> String?) {
         return CoreFilters.cleanShelves(shelves)
     }
 }
+/**
+ * Echo WebView request that mints a Spotify Web Player token for the stored sp_dc session.
+ * The sp_dc cookie goes in the first request header and in the cookie store (page-start JS),
+ * so the page loads logged in. The page hook keeps the /api/token answer and the stop JS
+ * returns it. An anonymous answer is ignored.
+ */
+internal class SpotifyTokenRequest(spDc: String) : WebViewRequest.Evaluate<String> {
+    override val initialUrl = NetworkRequest(
+        "https://open.spotify.com/",
+        mapOf(
+            "Cookie" to "sp_dc=$spDc",
+            "User-Agent" to USER_AGENT,
+            "Accept-Language" to "it-IT,it;q=0.9,en;q=0.8"
+        )
+    )
+    override val stopUrlRegex = Regex("""^https://open\.spotify\.com/api/token(?:[/?].*)?$""")
+    override val maxTimeout = 25_000L
+    override val dontCache = true
+    override val javascriptToEvaluate = POLL_JS
+    override val javascriptToEvaluateOnPageStart = pageStartHook(spDc)
+    override suspend fun onStop(url: NetworkRequest, data: String?): String? =
+        data?.takeIf { it.contains("accessToken") }
+
+    companion object {
+        const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        const val POLL_JS =
+            "async function() { for (var i = 0; i < 150; i++) { if (window.__ncToken) return window.__ncToken; " +
+                "await new Promise(function (r) { setTimeout(r, 100); }); } return null; }"
+
+        internal fun pageStartHook(spDc: String): String {
+            val cookie = "sp_dc=" + spDc + "; path=/; secure"
+            return """function() {
+  try {
+    var setCookie = function () { try { document.cookie = ${jsString(cookie)}; } catch (e) {} };
+    setCookie();
+    setTimeout(setCookie, 50);
+    setTimeout(setCookie, 200);
+  } catch (e) {}
+  if (window.__ncTokenHooked) return;
+  window.__ncTokenHooked = true;
+  var wanted = function (url) { return String(url).indexOf('/api/token') !== -1; };
+  var save = function (body) {
+    try {
+      var data = JSON.parse(body);
+      if (data && data.accessToken && !data.isAnonymous) window.__ncToken = body;
+    } catch (e) {}
+  };
+  var originalFetch = window.fetch;
+  if (originalFetch) window.fetch = function (input) {
+    var url = input && input.url ? input.url : input;
+    var response = originalFetch.apply(this, arguments);
+    if (wanted(url)) response.then(function (r) {
+      r.clone().text().then(save).catch(function () {});
+    }).catch(function () {});
+    return response;
+  };
+  var originalOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__ncTokenUrl = url;
+    return originalOpen.apply(this, arguments);
+  };
+  var originalSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function () {
+    var xhr = this;
+    xhr.addEventListener('load', function () {
+      if (wanted(xhr.__ncTokenUrl)) save(xhr.responseText);
+    });
+    return originalSend.apply(this, arguments);
+  };
+}""".trimIndent()
+        }
+
+        private fun jsString(raw: String): String =
+            "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ") + "\""
+    }
+}
+

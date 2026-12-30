@@ -85,6 +85,51 @@ class UnifiedCoreTest {
         assertNull(CoreFilters.cookieValue("sp_dc=bad\u0001value", "sp_dc"))
     }
 
+    // ── Spotify Web Player token ────────────────────────────────────────────────
+
+    @Test
+    fun webTokenParsesOnlyUserTokens() {
+        val client = SpotifyClient(cookie = { "sp_dc=abc" })
+        val token = client.parseWebToken("{\"accessToken\":\"BQ1\",\"accessTokenExpirationTimestampMs\":2000000000000,\"clientId\":\"65b7\",\"isAnonymous\":false}")
+        assertNotNull(token)
+        assertEquals("BQ1", token!!.access)
+        assertEquals(2000000000000L, token.until)
+        assertEquals("65b7", token.clientId)
+        assertNull(client.parseWebToken("{\"accessToken\":\"ANON\",\"isAnonymous\":true}"))
+        assertNull(client.parseWebToken("{\"error\":\"blocked\"}"))
+        assertNull(client.parseWebToken(null))
+    }
+
+    @Test
+    fun tokenPayloadIsSavedAndAnonymousIsRejected() {
+        var saved: String? = "old"
+        val client = SpotifyClient(cookie = { "sp_dc=abc" }, storedToken = { saved }, saveToken = { saved = it })
+        val payload = "{\"accessToken\":\"BQ2\",\"accessTokenExpirationTimestampMs\":2000000000000,\"clientId\":\"c\",\"isAnonymous\":false}"
+        assertTrue(client.acceptToken(payload))
+        assertEquals(payload, saved)
+        assertFalse(client.acceptToken("{\"accessToken\":\"ANON\",\"isAnonymous\":true}"))
+        assertEquals(payload, saved)
+        client.reset()
+        assertNull(saved)
+    }
+
+    @Test
+    fun tokenWebViewRequestKeepsCookieAndStopsOnTokenEndpoint() {
+        val req = SpotifyTokenRequest("sp_dc-value")
+        assertEquals("https://open.spotify.com/", req.initialUrl.url)
+        assertEquals("sp_dc=sp_dc-value", req.initialUrl.lowerCaseHeaders["cookie"])
+        assertTrue(req.initialUrl.lowerCaseHeaders.containsKey("user-agent"))
+        assertTrue(req.stopUrlRegex.matches("https://open.spotify.com/api/token"))
+        assertTrue(req.stopUrlRegex.matches("https://open.spotify.com/api/token?reason=transport"))
+        assertFalse(req.stopUrlRegex.matches("https://open.spotify.com/api/tokenx"))
+        val hook = req.javascriptToEvaluateOnPageStart
+        assertTrue(hook.contains("sp_dc=sp_dc-value; path=/; secure"))
+        assertTrue(hook.contains("/api/token"))
+        assertTrue(hook.contains("isAnonymous"))
+        assertTrue(req.javascriptToEvaluate.startsWith("async function"))
+        assertTrue(SpotifyTokenRequest.pageStartHook("a\"b").contains("a\\\"b"))
+    }
+
     // ── Spotify JSON mapping ────────────────────────────────────────────────────
 
     @Test

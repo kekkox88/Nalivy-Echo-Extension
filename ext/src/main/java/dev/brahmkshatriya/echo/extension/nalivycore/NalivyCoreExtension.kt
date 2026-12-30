@@ -11,6 +11,7 @@ import dev.brahmkshatriya.echo.common.clients.PlaylistClient
 import dev.brahmkshatriya.echo.common.clients.SearchFeedClient
 import dev.brahmkshatriya.echo.common.clients.TrackClient
 import dev.brahmkshatriya.echo.common.helpers.ClientException
+import dev.brahmkshatriya.echo.common.helpers.WebViewClient
 import dev.brahmkshatriya.echo.common.helpers.WebViewRequest
 import dev.brahmkshatriya.echo.common.models.Album
 import dev.brahmkshatriya.echo.common.models.Artist
@@ -30,6 +31,7 @@ import dev.brahmkshatriya.echo.common.models.Track
 import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.common.providers.GlobalSettingsProvider
 import dev.brahmkshatriya.echo.common.providers.NetworkConnectionProvider
+import dev.brahmkshatriya.echo.common.providers.WebViewClientProvider
 import dev.brahmkshatriya.echo.common.settings.Setting
 import dev.brahmkshatriya.echo.common.settings.SettingList
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
@@ -73,7 +75,7 @@ import java.util.logging.Logger
  */
 class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, LibraryFeedClient,
     PlaylistClient, AlbumClient, ArtistClient, TrackClient, FollowClient, LoginClient.WebView,
-    GlobalSettingsProvider, NetworkConnectionProvider {
+    GlobalSettingsProvider, NetworkConnectionProvider, WebViewClientProvider {
 
     private val json = Json
     private val logger: Logger = Logger.getLogger("NalivyCore")
@@ -83,11 +85,22 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     @Volatile
     private var networkConnection: NetworkConnection = NetworkConnection.Unmetered
 
-    private val spotify = SpotifyClient { settings?.getString("sp_dc") }
+    private var webViewClient: WebViewClient? = null
+
+    private val spotify = SpotifyClient(
+        cookie = { settings?.getString("sp_dc") },
+        storedToken = { settings?.getString("sp_token") },
+        saveToken = { settings?.putString("sp_token", it) },
+        mint = { mintSpotifyToken() }
+    )
     private val shows = LinkedHashMap<String, Show>()
 
     override fun setNetworkConnection(networkConnection: NetworkConnection) {
         this.networkConnection = networkConnection
+    }
+
+    override fun setWebViewClient(webViewClient: WebViewClient) {
+        this.webViewClient = webViewClient
     }
 
     // Bounded LRU of confirmed candidate durations (title|artist -> ms).
@@ -213,6 +226,19 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
 
     private suspend fun metas(): SpotifyClient? = if (spotifyMetadata()) spotify else null
 
+    /**
+     * Mints a Spotify Web Player token in Echo's hidden WebView, using the stored sp_dc cookie.
+     * Spotify blocks get_access_token (403); the Web Player page itself requests /api/token.
+     */
+    private suspend fun mintSpotifyToken(): String? {
+        val dc = settings?.getString("sp_dc")?.trim().orEmpty()
+        if (dc.isBlank()) return null
+        val client = webViewClient ?: return null
+        return runCatching {
+            client.await(false, "Spotify metadata", SpotifyTokenRequest(dc)).getOrNull()
+        }.getOrNull()?.takeIf { it.contains("accessToken") }
+    }
+
     // ── LoginClient.WebView (Spotify) ─────────────────────────────────────────────
 
     override val webViewRequest = object : WebViewRequest.Cookie<List<User>> {
@@ -227,6 +253,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             if (!CoreFilters.isSpotifyLoginStop(url.url)) return emptyList()
             val dc = CoreFilters.cookieValue(cookie, "sp_dc")
                 ?: throw IllegalStateException("Spotify login did not return a session cookie (sp_dc)")
+            spotify.reset()
             settings?.putString("sp_dc", dc)
             val id = "spotify:" + sha1(dc).take(16)
             settings?.putString("sp_user", id)
@@ -236,6 +263,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
 
     override fun setLoginUser(user: User?) {
         if (user == null) {
+            spotify.reset()
             settings?.putString("sp_dc", null)
             settings?.putString("sp_user", null)
         }
