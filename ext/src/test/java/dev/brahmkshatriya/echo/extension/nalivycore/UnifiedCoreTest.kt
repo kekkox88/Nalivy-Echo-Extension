@@ -114,20 +114,45 @@ class UnifiedCoreTest {
     }
 
     @Test
-    fun tokenWebViewRequestKeepsCookieAndStopsOnTokenEndpoint() {
+    fun tokenWebViewRequestKeepsCookieAndStopsOnFirstApiCall() {
         val req = SpotifyTokenRequest("sp_dc-value")
         assertEquals("https://open.spotify.com/", req.initialUrl.url)
         assertEquals("sp_dc=sp_dc-value", req.initialUrl.lowerCaseHeaders["cookie"])
         assertTrue(req.initialUrl.lowerCaseHeaders.containsKey("user-agent"))
-        assertTrue(req.stopUrlRegex.matches("https://open.spotify.com/api/token"))
-        assertTrue(req.stopUrlRegex.matches("https://open.spotify.com/api/token?reason=transport"))
-        assertFalse(req.stopUrlRegex.matches("https://open.spotify.com/api/tokenx"))
+        // Stop on the page's authenticated API request, not on the token endpoint.
+        assertTrue(req.stopUrlRegex.matches("https://api-partner.spotify.com/pathfinder/v1/query"))
+        assertTrue(req.stopUrlRegex.matches("https://api.spotify.com/v1/me"))
+        assertTrue(req.stopUrlRegex.matches("https://spclient.wikimedia.org/"))
+        assertFalse(req.stopUrlRegex.matches("https://open.spotify.com/api/token"))
+        assertFalse(req.stopUrlRegex.matches("https://open.spotify.com/"))
+        assertFalse(req.stopUrlRegex.matches("https://api.spotify.com.evil.net/x"))
         val hook = req.javascriptToEvaluateOnPageStart
         assertTrue(hook.contains("sp_dc=sp_dc-value; path=/; secure"))
         assertTrue(hook.contains("/api/token"))
         assertTrue(hook.contains("isAnonymous"))
-        assertTrue(req.javascriptToEvaluate.startsWith("async function"))
+        assertTrue(hook.contains("authorization"))
+        // Synchronous read: the hidden WebView can be detached before the stop callback.
+        assertTrue(req.javascriptToEvaluate.startsWith("function"))
+        assertFalse(req.javascriptToEvaluate.contains("setTimeout"))
+        assertTrue(req.javascriptToEvaluate.contains("__ncBearer"))
         assertTrue(SpotifyTokenRequest.pageStartHook("a\"b").contains("a\\\"b"))
+    }
+
+    @Test
+    fun publicEmbedTokenParsesAnonymousSessionAndPage() {
+        val client = SpotifyClient(cookie = { null })
+        val token = client.parsePublicToken("{\"accessToken\":\"PUB\",\"accessTokenExpirationTimestampMs\":2000000000000,\"isAnonymous\":true}")
+        assertNotNull(token)
+        assertEquals("PUB", token!!.access)
+        assertEquals(2000000000000L, token.until)
+        val html = "<html><script id=\"__NEXT_DATA__\" type=\"application/json\">" +
+            "{\"props\":{\"pageProps\":{\"state\":{\"settings\":{\"session\":{\"accessToken\":\"EMB\",\"accessTokenExpirationTimestampMs\":2000000000000,\"isAnonymous\":true}}}}}}" +
+            "</script></html>"
+        val page = client.publicTokenFromPage(html, 1000L)
+        assertNotNull(page)
+        assertEquals("EMB", page!!.access)
+        assertNull(client.publicTokenFromPage("<html></html>", 1000L))
+        assertNull(client.publicTokenFromPage(null, 1000L))
     }
 
     // ── Spotify JSON mapping ────────────────────────────────────────────────────

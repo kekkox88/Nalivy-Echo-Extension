@@ -1,7 +1,7 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.50, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.51, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
@@ -42,6 +42,7 @@ are no longer needed.
   cookie is sent in the page request and set by page-start JS; a page hook reads the `/api/token`
   answer and the token answer is kept in the settings until it expires. Anonymous answers are
   ignored.
+- **Core 1.3.51 (v2.0.4)**: YTV exact fallback uses one codec family only (2 probes), a 3000 ms YTV budget and a 9000 ms YouTube cap, with safe `[YT-VIDEO]` diagnostics. Public Spotify metadata now runs on the anonymous embed token (`open.spotify.com/embed/...`), so search, tracks, albums, artists, playlists and new releases load without login; the user token is read synchronously from the first authenticated API request, with a 26 s timeout, and `/me/playlists` needs the login token.
 - **Core 1.3.50 (v2.0.3)**: when GD Studio is down, held or times out, NetEase falls back to
   Meting (`qijieya`, br=999 FLAC / br=320 MP3) with a file probe, so NetEase FLAC tracks do not
   fall to YTM Opus. YTV exact video IDs use the YTM player API fallback when the host does not

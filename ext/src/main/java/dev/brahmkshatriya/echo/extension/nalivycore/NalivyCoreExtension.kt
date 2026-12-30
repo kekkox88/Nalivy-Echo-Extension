@@ -38,6 +38,7 @@ import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -235,7 +236,9 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         if (dc.isBlank()) return null
         val client = webViewClient ?: return null
         return runCatching {
-            client.await(false, "Spotify metadata", SpotifyTokenRequest(dc)).getOrNull()
+            withTimeoutOrNull(26_000L) {
+                client.await(false, "Spotify metadata", SpotifyTokenRequest(dc)).getOrNull()
+            }
         }.getOrNull()?.takeIf { it.contains("accessToken") }
     }
 

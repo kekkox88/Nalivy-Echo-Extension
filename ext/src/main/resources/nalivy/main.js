@@ -2579,7 +2579,8 @@ var NC_YTM = (function () {
         if(diagnostic&&!diagnostic.reason)exactVideoFailure(diagnostic,'range-or-budget-unconfirmed',false);
         return null;
     }
-    function fileFor(hit, track, end, currentSession, exactCatalogId, intelligentSaving, videoRecovery) {
+    function fileFor(hit, track, end, currentSession, exactCatalogId, intelligentSaving, videoRecovery, fastOnly, diag) {
+        function fail(reason){if(diag)diag.reason=reason;return null;}
         // Request-local ID evidence avoids retrying the same video across catalogues.
         var triedIds=track._nalivyYtmTriedIds||(track._nalivyYtmTriedIds=[]);
         if(triedIds.length<24&&triedIds.indexOf(hit.id)<0)triedIds.push(hit.id);
@@ -2588,8 +2589,10 @@ var NC_YTM = (function () {
             {context:{client:currentSession.client},videoId:hit.id,cpn:cpn,
             contentCheckOk:true,racyCheckOk:true},currentSession.headers,end);
         var state=result.playabilityStatus||{},details=result.videoDetails||{};
-        if(state.status!=='OK'||details.videoId!==hit.id||details.isLiveContent||
-            !(Number(details.lengthSeconds)>0))return null;
+        if(state.status!=='OK')return fail('player-'+(/^[A-Z_]{1,24}$/.test(String(state.status||''))?String(state.status):'unknown'));
+        if(details.videoId!==hit.id)return fail('video-id');
+        if(details.isLiveContent)return fail('live');
+        if(!(Number(details.lengthSeconds)>0))return fail('length');
         if(videoRecovery===true&&!videoIdentity({id:details.videoId,title:details.title,
             artist:details.author,seconds:details.lengthSeconds,verified:hit.verified===true},track))return null;
         var podcast=/^ytmusic:episode:/.test(String(track.uri||''));
@@ -2598,11 +2601,11 @@ var NC_YTM = (function () {
             // The player response's videoDetails.videoId must equal the requested
             // ID (enforced above). Search-matched podcast candidates still need
             // the title guard; real episode URLs must never be fuzzy-replaced.
-            if(!exactCatalogId && !episodeIdentity(details,track))return null;
+            if(!exactCatalogId && !episodeIdentity(details,track))return fail('podcast-identity');
             if(Number(track.durationMs)>0&&
                 Math.abs(Number(details.lengthSeconds)*1000-Number(track.durationMs))>
-                    Math.max(30000,Number(track.durationMs)*0.025))return null;
-        } else if(!exactCatalogId && !videoRecovery && !sameLength(Number(details.lengthSeconds),track))return null;
+                    Math.max(30000,Number(track.durationMs)*0.025))return fail('podcast-length');
+        } else if(!exactCatalogId && !videoRecovery && !sameLength(Number(details.lengthSeconds),track))return fail('track-length');
         var formats=((result.streamingData||{}).adaptiveFormats||[]).map(function(s){
             var mime=String(s.mimeType||'');
             var fmt=/^audio\/webm\s*;.*opus/i.test(mime)?'opus':
@@ -2614,8 +2617,12 @@ var NC_YTM = (function () {
             return {format:fmt,url:s.url,size:Number(s.contentLength),
                 bitrate:Number(s.averageBitrate||s.bitrate||0)};
         }).filter(Boolean);
+        if(!formats.length)return fail('no-format');
         var verified=[],saving=!!intelligentSaving && !podcast;
         var groups=['opus','m4a'].map(function(type){return rankAudioRenditions(formats,type,saving);}).filter(function(group){return group.length;});
+        // Exact-video fallback validates one codec family only (head + tail): half the
+        // range requests, so the answer fits the lossy lane slice on a slow link.
+        if(fastOnly===true&&groups.length>1)groups=groups.slice(0,1);
         // Rank the first available rendition of each codec before spending HTTP time.
         // Keep both codec families eligible and retain verified alternatives.
         if(saving)groups.sort(function(a,b){
@@ -2645,7 +2652,7 @@ var NC_YTM = (function () {
             }
             if(verified.length&&end-Date.now()<=2000)break;
         }
-        if(!verified.length)return null;
+        if(!verified.length)return fail('probe');
         rankVerifiedAudio(verified,!!intelligentSaving && !podcast);
         var best=verified[0];
         verified.forEach(function(f){f.ytmVideoId=hit.id;});
@@ -2924,7 +2931,7 @@ var NC_YTM = (function () {
     return {lookup: lookupDurations, rememberCandidate:rememberCandidate,confirmPlayed:confirmPlayed,resolveRemembered:resolveRemembered,resolveAlternative: resolveAlternative, resolveVideo:resolveVideo, resolveVideoExact:function(track,budgetMs){
         var uri=String(track&&track.uri||'');
         var id=/^(?:youtube:video|ytmusic:episode):([A-Za-z0-9_-]{11})$/.exec(uri);
-        if(!id||budgetMs<4100)return null;
+        if(!id||budgetMs<3000)return null;
         var end=Date.now()+Math.min(12000,budgetMs),isVideo=/^youtube:video:/.test(uri);
         var diag=isVideo?{}:null,attempts=1;
         var out=resolveNewPipeAudio({id:id[1]},track,end,false,true,diag);
@@ -2940,12 +2947,28 @@ var NC_YTM = (function () {
         // video ID through the YouTube Music player API and googlevideo range checks
         // already used by YTM. No search, no new ID, no identity relaxation.
         if(!out&&end-Date.now()>=2500){
+            var fallbackStep='session';
             try{
                 var exactSession=session(end);
-                var exactFile=fileFor({id:id[1],name:track.title},track,end,exactSession,true,false);
+                fallbackStep='player';
+                var fallbackDiag={};
+                var exactFile=fileFor({id:id[1],name:track.title},track,end,exactSession,true,false,false,true,fallbackDiag);
+                if(!exactFile){try{myspoti.log('[YT-VIDEO] stage=exact-fallback result=no-file reason='+(fallbackDiag.reason||'unknown')+' left_ms='+Math.max(0,end-Date.now()));}catch(ignored){}}
+                fallbackStep='descriptor';
                 var exactAudio=toAudio(exactFile,track);
                 if(exactAudio){exactAudio.source='YouTube · '+(exactAudio.codec==='opus'?'Opus':'AAC')+' · Nalivy';out=exactAudio;}
-            }catch(ignored){}
+                else if(exactFile){try{myspoti.log('[YT-VIDEO] stage=exact-fallback result=no-descriptor');}catch(ignored){}}
+            }catch(fallbackError){
+                var fallbackWhy='error';
+                try{
+                    var fallbackMessage=String((fallbackError&&fallbackError.message)||'');
+                    if(fallbackError&&fallbackError.rateLimited)fallbackWhy='rate-limited';
+                    else if(fallbackMessage===BUDGET)fallbackWhy='budget';
+                    else if(/^YouTube HTTP \d+$/.test(fallbackMessage))fallbackWhy=fallbackMessage.replace('YouTube HTTP ','http-');
+                    else if(fallbackMessage===T('session-failed'))fallbackWhy='session';
+                }catch(ignored){}
+                try{myspoti.log('[YT-VIDEO] stage=exact-fallback result=failed step='+fallbackStep+' reason='+fallbackWhy);}catch(ignored){}
+            }
         }
         try{myspoti.log('[YT-VIDEO] stage=exact result='+(out?'descriptor':'unconfirmed')+' kind='+(isVideo?'video':'episode')+' attempts='+attempts+(diag&&!out?' reason='+(diag.reason||'unconfirmed'):''));}catch(ignored){}
         return out;
@@ -4202,6 +4225,7 @@ var NC_BRIDGES = (function () {
       'netease-hq': 4000, 'netease-lossy': 3500, jiosaavn: 3000, youtube: 6000
     };
     var ENGINE_CAPS = {
+      hq: { youtube: 9000 },
       lossy: { 'deezer-lossy': 6000, 'tido-lossy': 5000, 'netease-lossy': 5000, jiosaavn: 4500, youtube: 9000 }
     };
 
@@ -4640,7 +4664,7 @@ var NC_BRIDGES = (function () {
   // This runs near the end of the song (just-in-time prefetch) and the 60 s link
   // cache keeps the next link ready until the song starts.
   function ytvExact(track, budget, ahead) {
-    if (typeof NC_YTM.resolveVideoExact !== 'function' || budget < 4100) return null;
+    if (typeof NC_YTM.resolveVideoExact !== 'function' || budget < 3000) return null;
     if (!ahead) return NC_YTM.resolveVideoExact(track, budget);
     var copy = {};
     Object.keys(track).forEach(function (k) { copy[k] = track[k]; });

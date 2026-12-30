@@ -29,6 +29,9 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
+private const val PUBLIC_EMBED_URL = "https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M"
+private const val PUBLIC_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+
 private fun JsonObject.str(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 private fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
@@ -209,6 +212,12 @@ class SpotifyClient(
     @Volatile private var failedUntil = 0L
     @Volatile private var loadedStored = false
     private val mintLock = Mutex()
+    // Anonymous Web Player token from the public embed page: always available, no login.
+    // It permits public Spotify Web API metadata (search, tracks, albums, artists, playlists).
+    @Volatile private var publicValue: String? = null
+    @Volatile private var publicUntil = 0L
+    @Volatile private var publicFailedUntil = 0L
+    private val publicLock = Mutex()
 
     fun loggedIn(): Boolean = !cookie().isNullOrBlank()
 
@@ -278,6 +287,58 @@ class SpotifyClient(
         return WebToken(access, until, obj.str("clientId").ifBlank { null })
     }
 
+    /** Parses any Spotify token answer, anonymous included (public embed page token). */
+    fun parsePublicToken(payload: String?, now: Long = System.currentTimeMillis()): WebToken? {
+        if (payload.isNullOrBlank()) return null
+        val obj = runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull() ?: return null
+        val access = obj.str("accessToken").ifBlank { obj.str("access_token") }
+        if (access.isBlank()) return null
+        val until = (obj["accessTokenExpirationTimestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            ?: (now + 30 * 60_000L)
+        return WebToken(access, until, obj.str("clientId").ifBlank { null })
+    }
+
+    /** Reads the public access token from a Spotify embed page (__NEXT_DATA__ session). */
+    fun publicTokenFromPage(html: String?, now: Long = System.currentTimeMillis()): WebToken? {
+        if (html.isNullOrBlank()) return null
+        val match = Regex("""<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>""").find(html) ?: return null
+        val root = runCatching { json.parseToJsonElement(match.groupValues[1]) as? JsonObject }.getOrNull() ?: return null
+        val session = root.obj("props")?.obj("pageProps")?.obj("state")?.obj("settings")?.obj("session") ?: return null
+        return parsePublicToken(session.toString(), now)
+    }
+
+    @Synchronized
+    private fun invalidatePublicToken() {
+        publicValue = null
+        publicUntil = 0L
+    }
+
+    private suspend fun publicToken(): String? {
+        val now = System.currentTimeMillis()
+        publicValue?.let { if (now < publicUntil - 60_000L) return it }
+        if (now < publicFailedUntil) return null
+        return publicLock.withLock {
+            val t = System.currentTimeMillis()
+            publicValue?.let { if (t < publicUntil - 60_000L) return@withLock it }
+            if (t < publicFailedUntil) return@withLock null
+            val (code, html) = withContext(Dispatchers.IO) {
+                runCatching {
+                    http(PUBLIC_EMBED_URL, headers = mapOf("User-Agent" to PUBLIC_BROWSER_UA, "Accept" to "text/html"))
+                }.getOrElse { 0 to "" }
+            }
+            val parsed = if (code in 200..299) publicTokenFromPage(html, t) else null
+            if (parsed != null && parsed.until > t + 30_000L) {
+                publicValue = parsed.access
+                publicUntil = parsed.until
+                publicFailedUntil = 0L
+                parsed.access
+            } else {
+                publicFailedUntil = t + 30_000L
+                null
+            }
+        }
+    }
+
     /** Stores a token answer harvested from the Web Player page and persists it. */
     @Synchronized
     fun acceptToken(payload: String?): Boolean {
@@ -300,7 +361,7 @@ class SpotifyClient(
         }
     }
 
-    private suspend fun token(): String? {
+    private suspend fun userToken(): String? {
         val now = System.currentTimeMillis()
         token?.let { if (now < tokenUntil - 60_000L) return it }
         loadStored(now)
@@ -320,14 +381,26 @@ class SpotifyClient(
         }
     }
 
-    private suspend fun api(path: String, method: String = "GET", body: String? = null): JsonElement? {
-        val t = token() ?: return null
+    private suspend fun callApi(path: String, method: String, body: String?, bearer: String): JsonElement? {
         val (code, text) = withContext(Dispatchers.IO) {
-            http("https://api.spotify.com/v1$path", method, mapOf("Authorization" to "Bearer $t"), body)
+            http("https://api.spotify.com/v1$path", method, mapOf("Authorization" to "Bearer $bearer"), body)
         }
         if (code !in 200..299) return null
         if (text.isBlank()) return JsonNull
         return runCatching { json.parseToJsonElement(text) }.getOrNull()
+    }
+
+    /**
+     * Spotify Web API call. With a login the user token is tried first (personal data);
+     * public metadata falls back to the anonymous embed token when the user token is
+     * absent, refused or expired. userOnly calls (your playlists) need the login token.
+     */
+    private suspend fun api(path: String, method: String = "GET", body: String? = null, userOnly: Boolean = false): JsonElement? {
+        if (userOnly) return userToken()?.let { callApi(path, method, body, it) }
+        userToken()?.let { t -> callApi(path, method, body, t)?.let { return it } }
+        publicToken()?.let { t -> callApi(path, method, body, t)?.let { return it } }
+        invalidatePublicToken()
+        return publicToken()?.let { callApi(path, method, body, it) }
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -355,7 +428,7 @@ class SpotifyClient(
 
     private suspend fun userPlaylistsShelf(): Shelf? {
         if (!loggedIn()) return null
-        val root = api("/me/playlists?limit=20") as? JsonObject ?: return null
+        val root = api("/me/playlists?limit=20", userOnly = true) as? JsonObject ?: return null
         val items = root.arr("items").orEmpty().mapNotNull { (it as? JsonObject)?.let(SpotifyMapper::playlist) }
         return if (items.isEmpty()) null else Shelf.Lists.Items(
             "spotify_my_playlists", "Le tue playlist", items, type = Shelf.Lists.Type.Grid
@@ -464,10 +537,15 @@ internal class SpotifyTokenRequest(spDc: String) : WebViewRequest.Evaluate<Strin
             "Accept-Language" to "it-IT,it;q=0.9,en;q=0.8"
         )
     )
-    override val stopUrlRegex = Regex("""^https://open\.spotify\.com/api/token(?:[/?].*)?$""")
+    // The page's own authenticated API request is the stop point: by then the token
+    // exists and is captured from the Authorization header (or the /api/token answer).
+    // The read JS is synchronous: a detached hidden WebView still answers it (no timers).
+    override val stopUrlRegex = Regex(
+        """^https://(?:api-partner\.spotify\.com|api\.spotify\.com|spclient\.wikimedia\.org|gae2\.spotify\.com|gew1-spclient\.spotify\.com)/.*$"""
+    )
     override val maxTimeout = 25_000L
     override val dontCache = true
-    override val javascriptToEvaluate = POLL_JS
+    override val javascriptToEvaluate = READ_JS
     override val javascriptToEvaluateOnPageStart = pageStartHook(spDc)
     override suspend fun onStop(url: NetworkRequest, data: String?): String? =
         data?.takeIf { it.contains("accessToken") }
@@ -476,9 +554,11 @@ internal class SpotifyTokenRequest(spDc: String) : WebViewRequest.Evaluate<Strin
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-        const val POLL_JS =
-            "async function() { for (var i = 0; i < 150; i++) { if (window.__ncToken) return window.__ncToken; " +
-                "await new Promise(function (r) { setTimeout(r, 100); }); } return null; }"
+        const val READ_JS =
+            "function() { try { if (window.__ncToken) return window.__ncToken; " +
+                "if (window.__ncBearer) return JSON.stringify({ accessToken: window.__ncBearer, " +
+                "accessTokenExpirationTimestampMs: Date.now() + 1800000, isAnonymous: false }); } " +
+                "catch (e) {} return null; }"
 
         internal fun pageStartHook(spDc: String): String {
             val cookie = "sp_dc=" + spDc + "; path=/; secure"
@@ -491,6 +571,23 @@ internal class SpotifyTokenRequest(spDc: String) : WebViewRequest.Evaluate<Strin
   } catch (e) {}
   if (window.__ncTokenHooked) return;
   window.__ncTokenHooked = true;
+  var saveBearer = function (headers) {
+    try {
+      var value = null;
+      if (!headers) return;
+      if (typeof headers.get === 'function') value = headers.get('authorization');
+      else if (Object.prototype.toString.call(headers) === '[object Array]') {
+        for (var i = 0; i < headers.length; i++) {
+          if (headers[i] && String(headers[i][0]).toLowerCase() === 'authorization') value = headers[i][1];
+        }
+      } else {
+        for (var k in headers) {
+          if (Object.prototype.hasOwnProperty.call(headers, k) && String(k).toLowerCase() === 'authorization') value = headers[k];
+        }
+      }
+      if (value && /^Bearer\s+/i.test(String(value))) window.__ncBearer = String(value).replace(/^Bearer\s+/i, '');
+    } catch (e) {}
+  };
   var wanted = function (url) { return String(url).indexOf('/api/token') !== -1; };
   var save = function (body) {
     try {
@@ -499,7 +596,11 @@ internal class SpotifyTokenRequest(spDc: String) : WebViewRequest.Evaluate<Strin
     } catch (e) {}
   };
   var originalFetch = window.fetch;
-  if (originalFetch) window.fetch = function (input) {
+  if (originalFetch) window.fetch = function (input, init) {
+    try {
+      if (init && init.headers) saveBearer(init.headers);
+      if (input && input.headers) saveBearer(input.headers);
+    } catch (e) {}
     var url = input && input.url ? input.url : input;
     var response = originalFetch.apply(this, arguments);
     if (wanted(url)) response.then(function (r) {
@@ -511,6 +612,15 @@ internal class SpotifyTokenRequest(spDc: String) : WebViewRequest.Evaluate<Strin
   XMLHttpRequest.prototype.open = function (method, url) {
     this.__ncTokenUrl = url;
     return originalOpen.apply(this, arguments);
+  };
+  var originalSet = XMLHttpRequest.prototype.setRequestHeader;
+  if (originalSet) XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+    try {
+      if (String(name).toLowerCase() === 'authorization' && /^Bearer\s+/i.test(String(value))) {
+        window.__ncBearer = String(value).replace(/^Bearer\s+/i, '');
+      }
+    } catch (e) {}
+    return originalSet.apply(this, arguments);
   };
   var originalSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function () {
