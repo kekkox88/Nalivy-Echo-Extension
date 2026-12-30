@@ -19,6 +19,29 @@ Deezer, Tido, NetEase, JioSaavn and YTM.
 
 Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
 
+## Unified Core (v2.0.0)
+
+One extension for Echo Neptune: audio, podcasts and Spotify metadata. Combine and Nalivy Podcast
+are no longer needed.
+
+- **Podcasts**: RSS/Atom shows (iTunes directory search, Apple Podcasts top list for your
+  country, or a feed URL typed in search). A show is an Echo Playlist (`show:...`), an episode
+  is an Echo Track (`ep:...`) and plays the publisher's direct enclosure URL. Followed shows
+  stay in Home and Library. Settings: "Podcasts in Home and Search" and "Podcasts at the top
+  of Home".
+- **Podcast filter**: Spotify podcast shows/episodes that the audio lanes cannot play are removed
+  from every metadata shelf, and shelves left empty disappear. Search never asks Spotify for
+  shows/episodes.
+- **Spotify metadata (login)**: log in from this extension page (Echo login WebView, Spotify
+  account page). The `sp_dc` session cookie is kept in the extension settings and exchanged for a
+  Spotify Web API token. Search returns tracks, artists, playlists and albums; playlists, tracks,
+  albums and artists open with full metadata; Home shows your playlists and the new releases;
+  Library shows your playlists. Logging out clears the cookie.
+- **Playback**: Spotify tracks play through the Nalivy Core audio lanes (`main.js`), enriched
+  with ISRC and duration when Spotify is logged in. Search falls back to title/artist candidates
+  when Spotify metadata is off or not available, so Combine still works when Nalivy Core is used
+  as a stream extension.
+
 ## How it works
 
 `main.js` is a Nalivy extension script. It expects a `myspoti` host object with
