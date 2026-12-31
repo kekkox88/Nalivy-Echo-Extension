@@ -7,10 +7,10 @@ import org.junit.Test
 
 class NalivyJsHostTest {
 
-    private fun host(metered: Boolean = false) = object : NalivyJsHost.Host {
+    private fun host(metered: Boolean = false, engine: String = "Nuvola Adaptive") = object : NalivyJsHost.Host {
         override fun setting(key: String): String = when (key) {
             "debugLogs" -> "false"
-            "engine" -> "Nuvola Adaptive"
+            "engine" -> engine
             else -> "true"
         }
         override fun storageGet(key: String): String? = null
@@ -44,6 +44,13 @@ class NalivyJsHostTest {
         assertTrue(MainJs.text().contains("myspoti.network"))
         assertTrue(MainJs.text().contains("enable_arcod"))
         assertTrue(MainJs.text().contains("arcod-hq"))
+    }
+
+    @Test
+    fun losslessOnlyRequestMissesAtOnceWhenNoHqLaneIsEnabled() {
+        val js = NalivyJsHost(MainJs.text(), host(engine = "Nuvola Lossy"))
+        // A Combine FLAC probe on a lossy-only engine must not touch the network.
+        assertNull(js.audioSource("{\"title\":\"Fine with you\",\"artist\":\"TheNewGessiko\",\"_nalivyLosslessOnly\":true}"))
     }
 
     @Test

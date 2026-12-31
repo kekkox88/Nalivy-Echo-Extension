@@ -4843,6 +4843,9 @@ var NC_BRIDGES = (function () {
     var start = Date.now();
     var engine = NC_ENGINES.current();
     var ahead = track.ahead === true;
+    // A caller (Nalivy Combine quality probe) can ask for FLAC only: no lossy reserve, no
+    // lossy rescue, full budget on the HQ lanes. Other callers keep the normal lane race.
+    var losslessOnly = track._nalivyLosslessOnly === true;
     NC_DIAG.clear();
 
     // Smart Queue (Gastone): ahead calls are the pre-fetch of the next queue songs.
@@ -4854,6 +4857,7 @@ var NC_BRIDGES = (function () {
 
     // A refresh (the player refused the previous address) must never get the same URL.
     var cached = track._nalivyRefresh === true ? null : NC_CACHE.get(track, engine.key);
+    if (cached && losslessOnly && String(cached.codec || '') !== 'flac') cached = null;
     if (cached) {
       NC_DEV_WRITE('[NC-CACHE] hit engine=' + engine.key + ' ahead=' + ahead + ' left_ms=' + cached.expiresInMs);
       NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=cache');
@@ -4862,7 +4866,7 @@ var NC_BRIDGES = (function () {
     // Same track asked again right away (ahead prefetch + playback): reuse the last result.
     // An ahead call of an HQ-first engine tries HQ lanes only, so its miss is not a real
     // answer for the playback call: never reuse it there.
-    var recentKey = track._nalivyRefresh === true || (ahead && !engine.saveData) ? '' : NC_RECENT.key(track, engine.key);
+    var recentKey = track._nalivyRefresh === true || losslessOnly || (ahead && !engine.saveData) ? '' : NC_RECENT.key(track, engine.key);
     if (recentKey) {
       var recent = NC_RECENT.get(recentKey, Date.now());
       if (recent !== undefined) {
@@ -4892,6 +4896,7 @@ var NC_BRIDGES = (function () {
     } catch (ignored) {}
     // The host order (Echo) is the base; the lane rank still moves the fastest lane in front.
     var order = NC_LANE_RANK.order(hintOrder || engine.order).filter(laneEnabled);
+    if (losslessOnly) order = order.filter(function (l) { return NC_ENGINES.isHqLane(l); });
     // Ahead calls (Smart Queue) of an HQ-first engine warm HQ lanes only: a speculative lossy
     // answer must not take the place of the FLAC the foreground call can still find.
     // A lossy engine keeps its lossy order for ahead calls too.
@@ -4914,14 +4919,14 @@ var NC_BRIDGES = (function () {
     for (var c = 0; c < order.length; c++) if (!NC_ENGINES.isHqLane(order[c])) lossyLeft++;
     var total = Math.max(0, deadline - start);
     var lossyReserve = 0;
-    if (engine.hqWindow > 0 && lossyLeft > 0) {
+    if (engine.hqWindow > 0 && lossyLeft > 0 && !losslessOnly) {
       lossyReserve = Math.min(3800, Math.max(2600, Math.round(total * 0.22)));
       lossyReserve = Math.min(lossyReserve, Math.max(0, total - 2600));
     }
     // Useful minimum time for each lossy lane (search + stream).
     var lossyMin = { 'netease-lossy': 2600, 'jiosaavn': 2400, 'deezer-lossy': 3000, 'youtube': 3200, 'tido-lossy': 2500 };
     var skippedLossy = [];
-    var windowEnd = engine.hqWindow > 0 ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
+    var windowEnd = engine.hqWindow > 0 && !losslessOnly ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
     var lanesTried = 0;
     var laneTimes = [];
     for (var i = 0; i < order.length; i++) {
@@ -5080,6 +5085,7 @@ var NC_BRIDGES = (function () {
     var order = NC_LANE_RANK.order(lossyFirst
       ? ['deezer-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']
       : ['netease-hq', 'deezer-hq', 'arcod-hq', 'tido-hq', 'deezer-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']);
+    if (track._nalivyLosslessOnly === true) order = order.filter(function (l) { return NC_ENGINES.isHqLane(l); });
     var files = [], seen = {};
     for (var i = 0; i < order.length && files.length < 10; i++) {
       if (deadline - Date.now() < 1200) break;

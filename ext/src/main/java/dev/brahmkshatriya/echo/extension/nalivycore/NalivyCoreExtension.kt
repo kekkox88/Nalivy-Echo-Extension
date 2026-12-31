@@ -31,6 +31,8 @@ import dev.brahmkshatriya.echo.common.settings.SettingList
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -309,7 +311,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     }
 
     private fun podcastSearchShelves(term: String): List<Shelf> {
-        val found = runCatching { RssFeed.searchDirectory(term, 25, 5000) }.getOrElse { emptyList() }
+        val found = runCatching { RssFeed.searchDirectory(term, 25, PODCAST_SEARCH_TIMEOUT_MS) }.getOrElse { emptyList() }
         if (found.isEmpty()) return emptyList()
         return listOf(
             Shelf.Lists.Items(
@@ -348,12 +350,20 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
                 ?: return@withContext emptyList<Shelf>().toFeed()
             return@withContext listOf<Shelf>(showShelf("podcast_url", "Podcast", listOf(show))).toFeed()
         }
-        val podcasts = if (podcastsEnabled()) runCatching { podcastSearchShelves(text) }.getOrElse { emptyList() } else emptyList()
-        if (podcasts.isNotEmpty()) return@withContext podcasts.toFeed()
-        candidateFeed(text)
+        // Podcasts and song candidates run together: Combine asks this feed for audio tracks,
+        // so a matching podcast show must never hide the song candidates. The candidate shelf
+        // is always present; the result waits at most one short directory or duration lookup.
+        val shelves = coroutineScope {
+            val podcasts = async {
+                if (podcastsEnabled()) runCatching { podcastSearchShelves(text) }.getOrElse { emptyList() } else emptyList()
+            }
+            val candidates = async { candidateShelves(text) }
+            podcasts.await() + candidates.await()
+        }
+        return@withContext Feed(emptyList()) { shelves.toFeedData() }
     }
 
-    private fun candidateFeed(text: String): Feed<Shelf> {
+    private fun candidateShelves(text: String): List<Shelf> {
         val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
         val pairs = mutableListOf<Pair<String, String>>()
         if (words.size == 1) {
@@ -374,10 +384,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             id = "nalivy_candidates",
             title = "Nalivy Core",
             list = tracks.toList(),
-            subtitle = "Candidates: the song that matches the title and artist plays",
+            subtitle = "Candidati: suona la canzone che corrisponde a titolo e artista",
             type = Shelf.Lists.Type.Linear
         )
-        return listOf<Shelf>(shelf).toFeed()
+        return listOf<Shelf>(shelf)
     }
 
     private fun candidateTrack(title: String, artist: String, durationMs: Long = 0L): Track {
@@ -581,7 +591,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
 
     private fun payloadJson(extras: Map<String, String>, isDownload: Boolean): JsonObject {
         val now = System.currentTimeMillis()
-        val budgetMs = if (isDownload) DOWNLOAD_BUDGET_MS else AUDIO_BUDGET_MS
+        val defaultBudget = if (isDownload) DOWNLOAD_BUDGET_MS else AUDIO_BUDGET_MS
+        // A caller (Combine probes and fallbacks) can ask for a shorter budget.
+        val budgetMs = extras["nc_budget_ms"]?.toLongOrNull()
+            ?.coerceIn(MIN_AUDIO_BUDGET_MS, defaultBudget) ?: defaultBudget
         return buildJsonObject {
             put("title", JsonPrimitive(extras["nc_title"].orEmpty()))
             put("artist", JsonPrimitive(extras["nc_artist"].orEmpty()))
@@ -594,6 +607,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             put("_nalivyAudioBudgetMs", JsonPrimitive(budgetMs))
             put("_nalivyAudioDeadline", JsonPrimitive(now + budgetMs))
             if (!isDownload) put("_nalivyPlaybackFirst", JsonPrimitive(true))
+            if (extras["nc_lossless_only"] == "true") put("_nalivyLosslessOnly", JsonPrimitive(true))
         }
     }
 
@@ -669,7 +683,9 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         const val ENGINE_LOSSY = "Nuvola Lossy"
         const val AUDIO_BUDGET_MS = 18000L
         const val DOWNLOAD_BUDGET_MS = 26000L
-        const val DURATION_LOOKUP_MS = 2200L
+        const val DURATION_LOOKUP_MS = 1600L
+        const val PODCAST_SEARCH_TIMEOUT_MS = 1600
+        const val MIN_AUDIO_BUDGET_MS = 3000L
 
         fun laneOrderFor(engine: String?): String {
             val e = engine.orEmpty().lowercase(Locale.ROOT)

@@ -19,6 +19,18 @@ Deezer, Tido, NetEase, JioSaavn and YTM.
 
 Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
 
+## Synergy with Nalivy Combine (v2.3.0)
+
+- Search returns podcast shows and song candidates together, in one parallel request (podcast
+  directory 1.6 s, candidate durations 1.6 s via YouTube Music). A matching podcast never hides
+  the candidate shelf that Nalivy Combine uses for audio matches. The shelf is always present.
+- Combine passes the track ISRC, album and duration on the native stream; Core uses them in its
+  recording matcher and in the cache identity.
+- Combine can ask for a short budget (`nc_budget_ms`, clamped 3-18 s) and for a FLAC-only race
+  (`nc_lossless_only`): HQ lanes only, no lossy reserve, no lossy rescue, lossy cache and recent
+  answers skipped. Quality-first probes use a 6 s FLAC-only request.
+- Candidate shelf subtitle is now Italian.
+
 ## Unified Core (v2.0.0)
 
 One extension for Echo Neptune: audio and podcasts. Since v2.2.0 Spotify metadata was removed:
