@@ -12,6 +12,8 @@
  *
  * Source code of the full derivative: GPL-3.0. See LICENSE and README.md.
  */
+/* Addon version; tools/build_nalivy_core.py checks it against manifest.json. */
+var NC_VERSION = '1.3.53';
 var NC_DEV_WRITE = function (message) {
   try {
     var on = myspoti.settings.get('debugLogs');
@@ -3042,6 +3044,33 @@ var NC_YTM = (function () {
  *    GPL-3.0. Derived from the Nalivy Tido bridge logic and the reference addon
  *    Tido-Bridge-Revera 1.3.1.
  * ─────────────────────────────────────────────────────────────────────────────────── */
+// 60 s miss maps (deezer_miss_v1, tido_miss_v1, netease_miss_v1): expired keys are pruned
+// and the newest NC_MISS_MAX keys are kept, so the shared 512 KB storage never fills up.
+// Shared by NC_BRIDGES (Deezer, Tido) and the NetEase lane of NC_HOOKS. Kept in this
+// outer scope: neteaseResolve runs outside NC_BRIDGES and could not see inner helpers.
+var NC_MISS_MAX = 64;
+function missActive(key, id) {
+  try {
+    var m = myspoti.storage.get(key) || {};
+    return Number(m[id]) > Date.now();
+  } catch (ignored) { return false; }
+}
+function missMark(key, id) {
+  try {
+    var now = Date.now(), m = myspoti.storage.get(key) || {}, out = {}, ids = [];
+    Object.keys(m).forEach(function (k) {
+      if (Number(m[k]) > now) { out[k] = Number(m[k]); ids.push(k); }
+    });
+    var had = Object.prototype.hasOwnProperty.call(out, id);
+    out[id] = now + 60000;
+    if (!had) ids.push(id);
+    if (ids.length > NC_MISS_MAX) {
+      ids.sort(function (a, b) { return out[a] - out[b]; });
+      while (ids.length > NC_MISS_MAX) delete out[ids.shift()];
+    }
+    myspoti.storage.set(key, out);
+  } catch (ignored) {}
+}
 var NC_BRIDGES = (function () {
   'use strict';
   var TIDO_HQ = { base: 'https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', bases: ['https://tido.tido.tido.rickyaddons.dpdns.org/022d8050a1614bc9900714425968448e', 'https://tido.tido.tido.rickyaddons.dpdns.org/5d40e883b0714686b8b84956027284f2'], provider: 'Tido', tiers: ['HIRES', 'LOSSLESS'], lossy: false };
@@ -3090,31 +3119,6 @@ var NC_BRIDGES = (function () {
     try { return Number(myspoti.storage.get('nc_gd_hold_v1') || 0) > Date.now(); } catch (ignored) { return false; }
   }
   function coolDown(key, ms) { loadCool(); cool[key] = Date.now() + (ms || 60000); saveCool(); }
-  // 60 s miss maps (deezer_miss_v1, tido_miss_v1, netease_miss_v1): expired keys are pruned
-  // and the newest NC_MISS_MAX keys are kept, so the shared 512 KB storage never fills up.
-  var NC_MISS_MAX = 64;
-  function missActive(key, id) {
-    try {
-      var m = myspoti.storage.get(key) || {};
-      return Number(m[id]) > Date.now();
-    } catch (ignored) { return false; }
-  }
-  function missMark(key, id) {
-    try {
-      var now = Date.now(), m = myspoti.storage.get(key) || {}, out = {}, ids = [];
-      Object.keys(m).forEach(function (k) {
-        if (Number(m[k]) > now) { out[k] = Number(m[k]); ids.push(k); }
-      });
-      var had = Object.prototype.hasOwnProperty.call(out, id);
-      out[id] = now + 60000;
-      if (!had) ids.push(id);
-      if (ids.length > NC_MISS_MAX) {
-        ids.sort(function (a, b) { return out[a] - out[b]; });
-        while (ids.length > NC_MISS_MAX) delete out[ids.shift()];
-      }
-      myspoti.storage.set(key, out);
-    } catch (ignored) {}
-  }
   function coolAfter(status, response, fallbackMs) {
     if (status === 429) {
       var after = neteaseRetryAfter(response);
@@ -4843,6 +4847,7 @@ var NC_BRIDGES = (function () {
     var start = Date.now();
     var engine = NC_ENGINES.current();
     var ahead = track.ahead === true;
+    NC_DIAG.clear();
     // A caller (Nalivy Combine quality probe) can ask for FLAC only: no lossy reserve, no
     // lossy rescue, full budget on the HQ lanes. Other callers keep the normal lane race.
     var losslessOnly = track._nalivyLosslessOnly === true;
@@ -4858,6 +4863,16 @@ var NC_BRIDGES = (function () {
     // A refresh (the player refused the previous address) must never get the same URL.
     var cached = track._nalivyRefresh === true ? null : NC_CACHE.get(track, engine.key);
     if (cached && losslessOnly && String(cached.codec || '') !== 'flac') cached = null;
+
+    // Smart Queue (Gastone): ahead calls are the pre-fetch of the next queue songs.
+    // When Smart Queue is off, the next song is only resolved when it really plays.
+    // Colibrì (data saver) never speculates early; it only accepts the call near the
+    // end of the song (flag _nalivyJustInTime from the player).
+    if (ahead && !NC_QUEUE.allowAhead()) return null;
+    if (ahead && engine.saveData && track._nalivyJustInTime !== true) return null;
+
+    // A refresh (the player refused the previous address) must never get the same URL.
+    var cached = track._nalivyRefresh === true ? null : NC_CACHE.get(track, engine.key);
     if (cached) {
       NC_DEV_WRITE('[NC-CACHE] hit engine=' + engine.key + ' ahead=' + ahead + ' left_ms=' + cached.expiresInMs);
       NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=cache');
@@ -4866,7 +4881,7 @@ var NC_BRIDGES = (function () {
     // Same track asked again right away (ahead prefetch + playback): reuse the last result.
     // An ahead call of an HQ-first engine tries HQ lanes only, so its miss is not a real
     // answer for the playback call: never reuse it there.
-    var recentKey = track._nalivyRefresh === true || losslessOnly || (ahead && !engine.saveData) ? '' : NC_RECENT.key(track, engine.key);
+    var recentKey = track._nalivyRefresh === true || (ahead && !engine.saveData) ? '' : NC_RECENT.key(track, engine.key);
     if (recentKey) {
       var recent = NC_RECENT.get(recentKey, Date.now());
       if (recent !== undefined) {
@@ -4896,7 +4911,6 @@ var NC_BRIDGES = (function () {
     } catch (ignored) {}
     // The host order (Echo) is the base; the lane rank still moves the fastest lane in front.
     var order = NC_LANE_RANK.order(hintOrder || engine.order).filter(laneEnabled);
-    if (losslessOnly) order = order.filter(function (l) { return NC_ENGINES.isHqLane(l); });
     // Ahead calls (Smart Queue) of an HQ-first engine warm HQ lanes only: a speculative lossy
     // answer must not take the place of the FLAC the foreground call can still find.
     // A lossy engine keeps its lossy order for ahead calls too.
@@ -4919,14 +4933,14 @@ var NC_BRIDGES = (function () {
     for (var c = 0; c < order.length; c++) if (!NC_ENGINES.isHqLane(order[c])) lossyLeft++;
     var total = Math.max(0, deadline - start);
     var lossyReserve = 0;
-    if (engine.hqWindow > 0 && lossyLeft > 0 && !losslessOnly) {
+    if (engine.hqWindow > 0 && lossyLeft > 0) {
       lossyReserve = Math.min(3800, Math.max(2600, Math.round(total * 0.22)));
       lossyReserve = Math.min(lossyReserve, Math.max(0, total - 2600));
     }
     // Useful minimum time for each lossy lane (search + stream).
     var lossyMin = { 'netease-lossy': 2600, 'jiosaavn': 2400, 'deezer-lossy': 3000, 'youtube': 3200, 'tido-lossy': 2500 };
     var skippedLossy = [];
-    var windowEnd = engine.hqWindow > 0 && !losslessOnly ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
+    var windowEnd = engine.hqWindow > 0 ? Math.min(deadline - lossyReserve, start + engine.hqWindow) : deadline;
     var lanesTried = 0;
     var laneTimes = [];
     for (var i = 0; i < order.length; i++) {
@@ -5085,7 +5099,6 @@ var NC_BRIDGES = (function () {
     var order = NC_LANE_RANK.order(lossyFirst
       ? ['deezer-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']
       : ['netease-hq', 'deezer-hq', 'arcod-hq', 'tido-hq', 'deezer-lossy', 'tido-lossy', 'netease-lossy', 'jiosaavn', 'youtube']);
-    if (track._nalivyLosslessOnly === true) order = order.filter(function (l) { return NC_ENGINES.isHqLane(l); });
     var files = [], seen = {};
     for (var i = 0; i < order.length && files.length < 10; i++) {
       if (deadline - Date.now() < 1200) break;
