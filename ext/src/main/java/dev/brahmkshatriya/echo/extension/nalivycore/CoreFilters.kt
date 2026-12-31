@@ -8,17 +8,13 @@ import dev.brahmkshatriya.echo.common.models.Track
 
 /**
  * Shared rules for the unified Nalivy Core extension:
- * - podcast items (shows and episodes from RSS or from Spotify) are routed and filtered in one place;
- * - Spotify metadata shelves keep only playable music items, and empty shelves disappear;
- * - podcast shelves go after the music shelves, or before them when the user asks for it;
- * - Spotify WebView login stops on the right URL and reads the sp_dc session cookie.
+ * - podcast items (shows and episodes from RSS) are routed and filtered in one place;
+ * - metadata shelves keep only playable music items, and empty shelves disappear;
+ * - podcast shelves go after the music shelves, or before them when the user asks for it.
  */
 internal object CoreFilters {
     const val PODCAST_SHOW_PREFIX = "show:"
     const val PODCAST_EPISODE_PREFIX = "ep:"
-
-    private val STOP_OPEN = Regex("""^https://open\.spotify\.com/.*$""")
-    private val STOP_STATUS = Regex("""^https://accounts\.spotify\.com/(?:[a-z]{2}/)?status.*$""")
 
     fun isPodcastShow(playlist: Playlist): Boolean =
         playlist.id.startsWith(PODCAST_SHOW_PREFIX) && playlist.extras["feed"]?.startsWith("http") == true
@@ -59,20 +55,4 @@ internal object CoreFilters {
         return if (podcastsAtTop) cleanPodcasts + cleanMusic else cleanMusic + cleanPodcasts
     }
 
-    fun isSpotifyLoginStop(raw: String): Boolean {
-        val url = raw.trim()
-        return STOP_OPEN.matches(url) || STOP_STATUS.matches(url)
-    }
-
-    fun cookieValue(raw: String?, name: String): String? {
-        if (raw.isNullOrBlank()) return null
-        for (part in raw.split(';')) {
-            val key = part.substringBefore('=').trim()
-            if (key == name) {
-                val value = part.substringAfter('=', "").trim()
-                return value.takeIf { it.isNotEmpty() && it.length <= 16384 && it.none { ch -> ch.isISOControl() } }
-            }
-        }
-        return null
-    }
 }
