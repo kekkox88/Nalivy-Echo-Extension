@@ -608,6 +608,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             put("_nalivyAudioDeadline", JsonPrimitive(now + budgetMs))
             if (!isDownload) put("_nalivyPlaybackFirst", JsonPrimitive(true))
             if (extras["nc_lossless_only"] == "true") put("_nalivyLosslessOnly", JsonPrimitive(true))
+            if (extras["nc_quality_first"] == "false") put("nc_quality_first", JsonPrimitive(false))
         }
     }
 
