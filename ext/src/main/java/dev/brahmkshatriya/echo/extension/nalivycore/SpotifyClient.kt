@@ -17,6 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.brahmkshatriya.echo.common.models.EchoMediaItem
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -293,6 +294,9 @@ object SpotifyMapper {
             albumOrderNumber = obj.long("trackNumber").takeIf { it > 0 },
             albumDiscNumber = obj.long("discNumber").takeIf { it > 0 },
             isExplicit = rating.equals("EXPLICIT", true) || rating == "1",
+            isrc = (obj.obj("externalIds")?.str("isrc")
+                ?: obj.obj("external_ids")?.str("isrc")
+                ?: obj.str("isrc")).ifBlank { null },
             isFollowable = false,
             isSaveable = false,
             isLikeable = false,
@@ -852,10 +856,19 @@ class SpotifyClient(
             put("includeEpisodeContentRatingsV2", true)
             put("includeHomeChapterVideoCards", false)
         }
-        val root = gql("home", HASH_HOME, vars)
-        if (root != null) shelves.addAll(homeShelvesFrom(root))
-        // Own playlists only when a user token is already cached: Home never waits for the WebView.
-        userPlaylistsShelf(allowMint = false)?.let { shelves.add(0, it) }
+        // Personalized home after login: try the signed-in user token first (minting it when
+        // needed), so the home feed and shelves reflect the account instead of the public one.
+        val root = if (loggedIn()) {
+            val bearer = runCatching { withTimeoutOrNull(15_000L) { userToken() } }.getOrNull()
+            if (bearer != null) {
+                val ct = runCatching { clientToken() }.getOrNull()
+                callGql("home", HASH_HOME, vars, bearer, ct).second
+            } else null
+        } else null
+        val resolved = root ?: gql("home", HASH_HOME, vars)
+        if (resolved != null) shelves.addAll(homeShelvesFrom(resolved))
+        // Own playlists: mint when logged in so they show up after login.
+        userPlaylistsShelf(allowMint = loggedIn())?.let { shelves.add(0, it) }
         return CoreFilters.cleanShelves(shelves)
     }
 
