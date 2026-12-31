@@ -21,8 +21,8 @@ Engines: Nuvola Adaptive (default), Nuvola HQ, Nuvola Lossy.
 
 ## Unified Core (v2.0.0)
 
-One extension for Echo Neptune: audio, podcasts and Spotify metadata. Combine and Nalivy Podcast
-are no longer needed.
+One extension for Echo Neptune: audio and podcasts. Since v2.2.0 Spotify metadata was removed:
+use Nalivy Combine for metadata. Nalivy Podcast is no longer needed.
 
 - **Podcasts**: RSS/Atom shows (iTunes directory search, Apple Podcasts top list for your
   country, or a feed URL typed in search). A show is an Echo Playlist (`show:...`), an episode

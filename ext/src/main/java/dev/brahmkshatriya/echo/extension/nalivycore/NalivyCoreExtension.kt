@@ -4,15 +4,12 @@ import dev.brahmkshatriya.echo.common.clients.AlbumClient
 import dev.brahmkshatriya.echo.common.clients.ArtistClient
 import dev.brahmkshatriya.echo.common.clients.ExtensionClient
 import dev.brahmkshatriya.echo.common.clients.FollowClient
+import dev.brahmkshatriya.echo.common.clients.PlaylistClient
 import dev.brahmkshatriya.echo.common.clients.HomeFeedClient
 import dev.brahmkshatriya.echo.common.clients.LibraryFeedClient
-import dev.brahmkshatriya.echo.common.clients.LoginClient
-import dev.brahmkshatriya.echo.common.clients.PlaylistEditClient
 import dev.brahmkshatriya.echo.common.clients.SearchFeedClient
 import dev.brahmkshatriya.echo.common.clients.TrackClient
 import dev.brahmkshatriya.echo.common.helpers.ClientException
-import dev.brahmkshatriya.echo.common.helpers.WebViewClient
-import dev.brahmkshatriya.echo.common.helpers.WebViewRequest
 import dev.brahmkshatriya.echo.common.models.Album
 import dev.brahmkshatriya.echo.common.models.Artist
 import dev.brahmkshatriya.echo.common.models.EchoMediaItem
@@ -21,24 +18,20 @@ import dev.brahmkshatriya.echo.common.models.Feed.Companion.toFeed
 import dev.brahmkshatriya.echo.common.models.Feed.Companion.toFeedData
 import dev.brahmkshatriya.echo.common.models.ImageHolder.Companion.toImageHolder
 import dev.brahmkshatriya.echo.common.models.NetworkConnection
-import dev.brahmkshatriya.echo.common.models.NetworkRequest
 import dev.brahmkshatriya.echo.common.models.NetworkRequest.Companion.toGetRequest
 import dev.brahmkshatriya.echo.common.models.Playlist
 import dev.brahmkshatriya.echo.common.models.Shelf
 import dev.brahmkshatriya.echo.common.models.Streamable
 import dev.brahmkshatriya.echo.common.models.Streamable.Media.Companion.toMedia
 import dev.brahmkshatriya.echo.common.models.Track
-import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.common.providers.GlobalSettingsProvider
 import dev.brahmkshatriya.echo.common.providers.NetworkConnectionProvider
-import dev.brahmkshatriya.echo.common.providers.WebViewClientProvider
 import dev.brahmkshatriya.echo.common.settings.Setting
 import dev.brahmkshatriya.echo.common.settings.SettingList
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -53,30 +46,16 @@ import java.util.Locale
 import java.util.logging.Logger
 
 /**
- * Nalivy Core for Echo Neptune: one extension for audio, podcasts and Spotify metadata.
+ * Nalivy Core for Echo Neptune: audio and RSS podcasts.
  *
- * Audio: it runs the Nalivy Core script (main.js, same code as Nalivy Modular Edition) on Rhino
- * and exposes its approved sources: Deezer (Eclipse personal manifests), Arcod (HQ FLAC),
- * Tido (Tidal catalogue, Monochrome fallback), NetEase, JioSaavn and YouTube Music.
- * YouTube Video is off: Echo Neptune has no pipe extractor.
+ * Audio: runs the Nalivy Core script (main.js) on Rhino and exposes its approved sources.
+ * Podcasts: RSS/Atom shows from the iTunes directory and the Apple Podcasts top list.
  *
- * Podcasts (2.0): RSS/Atom shows from the iTunes directory and the Apple Podcasts top list.
- * A show is an Echo Playlist (id "show:..."), an episode is an Echo Track (id "ep:...") whose
- * audio is the publisher's direct enclosure URL. Followed shows are stored in the settings.
- * Podcast shelves in Home and Search can be turned off or moved to the top of Home.
- *
- * Spotify metadata (2.0): login uses Echo's login WebView; the sp_dc session cookie is stored in
- * the extension settings and exchanged for a bearer token of the Spotify Web API. Search,
- * playlists, tracks, albums and artists come from Spotify. Podcast shows/episodes that Spotify
- * returns cannot play through the audio lanes, so they are filtered out and empty shelves
- * disappear. Every music track plays through the Nalivy Core audio lanes (main.js).
- *
- * When Spotify metadata is off or not available, search falls back to candidate splits of the
- * query, which also keeps Combine working when Nalivy Core is used as a stream extension.
+ * Spotify metadata is intentionally not part of this extension: it is handled by Nalivy Combine.
+ * Search keeps a candidate feed (title + artist splits) that Combine can use as a stream source.
  */
 class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, LibraryFeedClient,
-    PlaylistEditClient, AlbumClient, ArtistClient, TrackClient, FollowClient, LoginClient.WebView,
-    GlobalSettingsProvider, NetworkConnectionProvider, WebViewClientProvider {
+    PlaylistClient, AlbumClient, ArtistClient, TrackClient, FollowClient, GlobalSettingsProvider, NetworkConnectionProvider {
 
     private val json = Json
     private val logger: Logger = Logger.getLogger("NalivyCore")
@@ -86,28 +65,8 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     @Volatile
     private var networkConnection: NetworkConnection = NetworkConnection.Unmetered
 
-    private var webViewClient: WebViewClient? = null
-
-    private val spotify = SpotifyClient(
-        cookie = {
-            settings?.getString("sp_cookie")?.takeIf { it.isNotBlank() }
-                ?: settings?.getString("sp_dc")?.takeIf { it.isNotBlank() }?.let { "sp_dc=$it" }
-        },
-        storedToken = { settings?.getString("sp_token") },
-        saveToken = { settings?.putString("sp_token", it) },
-        mint = { mintSpotifyToken() }
-    )
-    // Bounded LRU of shows seen in this session (show id -> Show). Touched from IO threads.
     private val shows = object : LinkedHashMap<String, Show>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Show>?): Boolean = size > 200
-    }
-
-    override fun setNetworkConnection(networkConnection: NetworkConnection) {
-        this.networkConnection = networkConnection
-    }
-
-    override fun setWebViewClient(webViewClient: WebViewClient) {
-        this.webViewClient = webViewClient
     }
 
     // Bounded LRU of confirmed candidate durations (title|artist -> ms).
@@ -117,6 +76,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     // Negative cache of candidate duration misses (title|artist -> until, 60 s), bounded.
     private val durationMiss = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 128
+    }
+
+    override fun setNetworkConnection(networkConnection: NetworkConnection) {
+        this.networkConnection = networkConnection
     }
 
     private val host = object : NalivyJsHost.Host {
@@ -139,7 +102,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         override fun metered(): Boolean = networkConnection == NetworkConnection.Metered
     }
 
-    // Rhino is heavy: load main.js only when the first audio request arrives.
     private val js: NalivyJsHost by lazy { NalivyJsHost(MainJs.text(), host) }
 
     override fun setSettings(settings: Settings) {
@@ -173,11 +135,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         SettingSwitch("JioSaavn · lossy AAC/MP3", "enable_jiosaavn", "Usa JioSaavn per audio lossy AAC/MP3.", true),
         SettingSwitch("YouTube Music · lossy AAC/Opus", "enable_ytm", "Usa YouTube Music per audio lossy AAC e OPUS.", true),
         SettingSwitch(
-            "Metadati Spotify · playlist e brani", "spotifyMetadata",
-            "Usa Spotify per ricerca, playlist, brani, album e artisti. Accedi da questa pagina estensione per abilitare le playlist del tuo account. Disattivo: la ricerca torna a candidati titolo e artista.",
-            true
-        ),
-        SettingSwitch(
             "Podcast in Home e Ricerca", "podcasts",
             "Aggiunge show podcast RSS (directory iTunes, top list Apple Podcasts) a Home, Ricerca e Libreria. Gli show seguiti restano in questa estensione.",
             true
@@ -190,12 +147,9 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         runCatching { settings?.getBoolean(key) ?: default }.getOrDefault(default)
 
     private fun followEchoQuality(): Boolean = settings?.getBoolean("followEchoQuality") == true
-    private fun spotifyMetadata(): Boolean = settingBool("spotifyMetadata", true)
     private fun podcastsEnabled(): Boolean = settingBool("podcasts", true)
     private fun podcastsAtTop(): Boolean = settingBool("podcastTop", false)
 
-    // Same rule as Echo's player: on an unmetered network the unmetered quality wins
-    // when set; otherwise the default stream quality is used (Echo default: medium).
     private fun echoQuality(): String? {
         val g = globalSettings ?: return null
         if (networkConnection == NetworkConnection.Unmetered) {
@@ -219,85 +173,17 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             "firstAvailable" -> (s?.getBoolean("firstAvailable") ?: false).toString()
             "podcasts" -> (s?.getBoolean("podcasts") ?: true).toString()
             "podcastTop" -> (s?.getBoolean("podcastTop") ?: false).toString()
-            "spotifyMetadata" -> (s?.getBoolean("spotifyMetadata") ?: true).toString()
-            // YouTube Video needs the Nalivy pipe extractor, which Echo Neptune does not have.
             "enable_ytv" -> "false"
-            // Explicit lane order for Echo: reliable and exact first, then the other lanes.
             "laneOrder" -> laneOrderFor(
                 if (followEchoQuality()) engineForEchoQuality(echoQuality())
                 else s?.getString("engine")?.takeIf { it.isNotBlank() } ?: ENGINE_ADAPTIVE
             )
-            // Smart Queue needs an ahead call from the player; Echo has no such hook.
             "smartQueue" -> "false"
             else -> s?.getString(key)
         }
     }
 
     private fun debugEnabled(): Boolean = settings?.getBoolean("debugLogs") == true
-
-    private suspend fun metas(): SpotifyClient? = if (spotifyMetadata()) spotify else null
-
-    /**
-     * Mints a Spotify Web Player token in Echo's hidden WebView, using the stored sp_dc cookie.
-     * Spotify blocks get_access_token (403); the Web Player page itself requests /api/token.
-     */
-    private suspend fun mintSpotifyToken(): String? {
-        val dc = settings?.getString("sp_dc")?.trim().orEmpty()
-        if (dc.isBlank()) return null
-        val client = webViewClient ?: return null
-        // The whole login cookie (not only sp_dc) is sent to the Web Player page,
-        // the same way the Spotify Echo extension keeps its session.
-        val full = settings?.getString("sp_cookie")?.trim().orEmpty()
-        val header = if (full.contains("sp_dc=")) full else "sp_dc=$dc"
-        return runCatching {
-            withTimeoutOrNull(12_000L) {
-                client.await(false, "Spotify metadata", SpotifyTokenRequest(dc, header)).getOrNull()
-            }
-        }.getOrNull()?.takeIf { it.contains("accessToken") }
-    }
-
-    // ── LoginClient.WebView (Spotify) ─────────────────────────────────────────────
-
-    override val webViewRequest = object : WebViewRequest.Cookie<List<User>> {
-        // Standard Spotify login page (no allow_password=1): Spotify shows the e-mail code
-        // (OTP) step it now prefers, as well as the password step.
-        override val initialUrl: NetworkRequest =
-            "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F".toGetRequest(
-                mapOf("User-Agent" to SpotifyTokenRequest.USER_AGENT)
-            )
-        override val stopUrlRegex =
-            Regex("""https://(?:open\.spotify\.com/.*|accounts\.spotify\.com/(?:[a-z]{2}/)?status.*)""")
-        override val maxTimeout = 600_000L
-        override val dontCache = true
-
-        override suspend fun onStop(url: NetworkRequest, cookie: String): List<User> {
-            if (!CoreFilters.isSpotifyLoginStop(url.url)) return emptyList()
-            val dc = CoreFilters.cookieValue(cookie, "sp_dc")
-                ?: throw IllegalStateException("Spotify login did not return a session cookie (sp_dc)")
-            spotify.reset()
-            // Keep the whole cookie string for the token WebView, and sp_dc for the account key.
-            settings?.putString("sp_cookie", cookie.trim())
-            settings?.putString("sp_dc", dc)
-            val id = "spotify:" + sha1(dc).take(16)
-            settings?.putString("sp_user", id)
-            return listOf(User(id = id, name = "Spotify", subtitle = "Account Spotify"))
-        }
-    }
-
-    override fun setLoginUser(user: User?) {
-        if (user == null) {
-            spotify.reset()
-            settings?.putString("sp_cookie", null)
-            settings?.putString("sp_dc", null)
-            settings?.putString("sp_user", null)
-        }
-    }
-
-    override suspend fun getCurrentUser(): User? {
-        val id = settings?.getString("sp_user")?.takeIf { it.isNotBlank() } ?: return null
-        if (settings?.getString("sp_dc").isNullOrBlank()) return null
-        return User(id = id, name = "Spotify", subtitle = "Account Spotify")
-    }
 
     // ── Podcasts: storage and mapping ─────────────────────────────────────────────
 
@@ -416,7 +302,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         val followed = followedShows()
         val shelves = ArrayList<Shelf>()
         if (followed.isNotEmpty()) shelves.add(showShelf("podcast_followed", "I tuoi podcast", followed))
-        // Home must never be empty: when nothing is followed, show the Apple Podcasts top list.
         val popular = if (followed.size >= 6) emptyList()
         else runCatching { RssFeed.topShows(countryCode()) }.getOrElse { emptyList() }
         if (popular.isNotEmpty()) shelves.add(showShelf("podcast_popular", "Podcast popolari", popular))
@@ -440,9 +325,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
     // ── HomeFeedClient / LibraryFeedClient ────────────────────────────────────────
 
     override suspend fun loadHomeFeed(): Feed<Shelf> = withContext(Dispatchers.IO) {
-        val podcasts = if (podcastsEnabled()) runCatching { podcastHomeShelves() }.getOrElse { emptyList() } else emptyList()
-        val music = runCatching { metas()?.homeShelves().orEmpty() }.getOrElse { emptyList() }
-        val shelves = CoreFilters.mergeShelves(music, podcasts, podcastsAtTop())
+        val shelves = if (podcastsEnabled()) runCatching { podcastHomeShelves() }.getOrElse { emptyList() } else emptyList()
         Feed(emptyList()) { shelves.toFeedData() }
     }
 
@@ -452,7 +335,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             val followed = followedShows()
             if (followed.isNotEmpty()) shelves.add(showShelf("podcast_followed", "I tuoi podcast", followed))
         }
-        shelves.addAll(runCatching { metas()?.libraryShelves().orEmpty() }.getOrElse { emptyList() })
         Feed(emptyList()) { shelves.toFeedData() }
     }
 
@@ -467,10 +349,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             return@withContext listOf<Shelf>(showShelf("podcast_url", "Podcast", listOf(show))).toFeed()
         }
         val podcasts = if (podcastsEnabled()) runCatching { podcastSearchShelves(text) }.getOrElse { emptyList() } else emptyList()
-        val music = runCatching { metas()?.searchShelves(text).orEmpty() }.getOrElse { emptyList() }
-        val shelves = CoreFilters.mergeShelves(music, podcasts, podcastsAtTop())
-        if (shelves.isNotEmpty()) return@withContext shelves.toFeed()
-        // Fallback (Combine stream search / no Spotify login): candidate splits of the query.
+        if (podcasts.isNotEmpty()) return@withContext podcasts.toFeed()
         candidateFeed(text)
     }
 
@@ -544,11 +423,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         synchronized(durationMiss) { durationMiss[durationKey(title, artist)] = System.currentTimeMillis() + 60_000L }
     }
 
-    /**
-     * One YouTube Music search for the whole query. main.js matches each hit (title and
-     * artist, strict) against the candidate splits and answers the length in milliseconds.
-     * A miss stays zero: the audio lanes then decide without a duration.
-     */
     private fun durationsFor(query: String, pairs: List<Pair<String, String>>): List<Long> {
         val out = LongArray(pairs.size)
         val missing = mutableListOf<Int>()
@@ -584,19 +458,19 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
 
     // ── PlaylistClient / AlbumClient / ArtistClient ───────────────────────────────
 
-    override suspend fun loadPlaylist(playlist: Playlist): Playlist = withContext(Dispatchers.IO) {
+    override suspend fun loadPlaylist(playlist: Playlist): Playlist {
         if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) {
             val show = showOf(playlist)
-            val (loaded, _) = runCatching { RssFeed.load(show.feedUrl) }.getOrElse { return@withContext playlist }
+            val (loaded, _) = runCatching { RssFeed.load(show.feedUrl) }.getOrElse { return playlist }
             val merged = loaded.copy(
                 title = loaded.title.ifBlank { show.title },
                 author = loaded.author.ifBlank { show.author },
                 artwork = loaded.artwork.ifBlank { show.artwork },
                 description = loaded.description.ifBlank { show.description }
             )
-            return@withContext showPlaylist(merged)
+            return showPlaylist(merged)
         }
-        runCatching { metas()?.loadPlaylist(playlist.id) }.getOrNull() ?: playlist
+        return playlist
     }
 
     override suspend fun loadTracks(playlist: Playlist): Feed<Track> = withContext(Dispatchers.IO) {
@@ -606,79 +480,23 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             val tracks = episodes.map { episodeTrack(loaded, it) }
             Feed(emptyList()) { tracks.toFeedData() }
         } else {
-            val client = metas() ?: return@withContext emptyList<Track>().toFeed()
-            client.playlistTracks(playlist.id).toFeed()
+            emptyList<Track>().toFeed()
         }
     }
 
     override suspend fun loadFeed(playlist: Playlist): Feed<Shelf>? = null
 
-    override suspend fun loadAlbum(album: Album): Album = withContext(Dispatchers.IO) {
-        runCatching { metas()?.loadAlbum(album.id) }.getOrNull() ?: album
-    }
+    override suspend fun loadAlbum(album: Album): Album = album
 
-    override suspend fun loadTracks(album: Album): Feed<Track> = withContext(Dispatchers.IO) {
-        val client = metas() ?: return@withContext emptyList<Track>().toFeed()
-        client.albumTracks(album.id).toFeed()
-    }
+    override suspend fun loadTracks(album: Album): Feed<Track> = emptyList<Track>().toFeed()
 
     override suspend fun loadFeed(album: Album): Feed<Shelf>? = null
 
-    override suspend fun loadArtist(artist: Artist): Artist = withContext(Dispatchers.IO) {
-        runCatching { metas()?.loadArtist(artist.id) }.getOrNull() ?: artist
-    }
+    override suspend fun loadArtist(artist: Artist): Artist = artist
 
-    override suspend fun loadFeed(artist: Artist): Feed<Shelf> = withContext(Dispatchers.IO) {
-        val shelves = runCatching { metas()?.artistShelves(artist.id).orEmpty() }.getOrElse { emptyList() }
-        Feed(emptyList()) { shelves.toFeedData() }
-    }
+    override suspend fun loadFeed(artist: Artist): Feed<Shelf> = emptyList<Shelf>().toFeed()
 
-    // ── PlaylistEditClient: Spotify playlist edits (email-code login token) ────────
-
-    private suspend fun spotifyForEdit(): SpotifyClient = metas()
-        ?: throw ClientException.NotSupported("Nalivy Core: Spotify metadata is off")
-
-    override suspend fun listEditablePlaylists(track: Track?): List<Pair<Playlist, Boolean>> =
-        withContext(Dispatchers.IO) {
-            runCatching { spotifyForEdit().listEditablePlaylists(track) }.getOrDefault(emptyList())
-        }
-
-    override suspend fun createPlaylist(title: String, description: String?): Playlist =
-        withContext(Dispatchers.IO) { spotifyForEdit().createPlaylist(title, description) }
-
-    override suspend fun deletePlaylist(playlist: Playlist) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().deletePlaylist(playlist)
-    }
-
-    override suspend fun editPlaylistMetadata(playlist: Playlist, title: String, description: String?) =
-        withContext(Dispatchers.IO) {
-            if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-            spotifyForEdit().editPlaylistMetadata(playlist, title, description)
-        }
-
-    override suspend fun addTracksToPlaylist(
-        playlist: Playlist, tracks: List<Track>, index: Int, new: List<Track>
-    ) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().addTracksToPlaylist(playlist, index, new)
-    }
-
-    override suspend fun removeTracksFromPlaylist(
-        playlist: Playlist, tracks: List<Track>, indexes: List<Int>
-    ) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().removeTracksFromPlaylist(playlist, tracks, indexes)
-    }
-
-    override suspend fun moveTrackInPlaylist(
-        playlist: Playlist, tracks: List<Track>, fromIndex: Int, toIndex: Int
-    ) = withContext(Dispatchers.IO) {
-        if (playlist.id.startsWith(CoreFilters.PODCAST_SHOW_PREFIX)) return@withContext
-        spotifyForEdit().moveTrackInPlaylist(playlist, fromIndex, toIndex)
-    }
-
-    // ── FollowClient: podcast shows only (Spotify items are not followable here) ──
+    // ── FollowClient: podcast shows ──
 
     override suspend fun isFollowing(item: EchoMediaItem): Boolean =
         item is Playlist && followedShows().any { RssFeed.showId(it.feedUrl) == item.id }
@@ -703,25 +521,10 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
 
     // ── TrackClient ───────────────────────────────────────────────────────────────
 
-    private suspend fun enrichSpotify(track: Track): Track {
-        if (!spotifyMetadata() || !track.id.startsWith("spotify:track:")) return track
-        if (track.isrc != null) return track
-        val loaded = withContext(Dispatchers.IO) { runCatching { spotify.loadTrack(track.id) }.getOrNull() } ?: return track
-        return track.copy(
-            title = track.title.ifBlank { loaded.title },
-            artists = track.artists.ifEmpty { loaded.artists },
-            album = track.album ?: loaded.album,
-            duration = track.duration ?: loaded.duration,
-            isrc = track.isrc ?: loaded.isrc,
-            cover = track.cover ?: loaded.cover,
-            extras = track.extras + loaded.extras
-        )
-    }
-
     override suspend fun loadTrack(track: Track, isDownload: Boolean): Track {
         if (CoreFilters.isPodcastEpisode(track)) return episodeStreamTrack(track)
         if (track.streamables.any { it.id.startsWith(STREAM_PREFIX) }) return track
-        val base = enrichSpotify(track)
+        val base = track
         val title = base.extras["nc_title"]?.takeIf { it.isNotBlank() } ?: base.title
         val artistRaw = base.extras["nc_artist"]?.takeIf { it.isNotBlank() }
             ?: base.artists.firstOrNull()?.name.orEmpty()
@@ -788,10 +591,8 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             extras["nc_durationMs"]?.toLongOrNull()?.let { put("durationMs", JsonPrimitive(it)) }
             put("ahead", JsonPrimitive(false))
             put("quality", JsonPrimitive("cd"))
-            // Time budget of this call, same fields the Nalivy app sends.
             put("_nalivyAudioBudgetMs", JsonPrimitive(budgetMs))
             put("_nalivyAudioDeadline", JsonPrimitive(now + budgetMs))
-            // The user picked this song: foreground rules (HQ window first).
             if (!isDownload) put("_nalivyPlaybackFirst", JsonPrimitive(true))
         }
     }
@@ -824,8 +625,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         return source.toMedia()
     }
 
-    // Real quality label: FLAC highest, then AAC/MP3, then Opus. Combine reads the source
-    // title and this value to know when a lossy answer can be replaced by FLAC elsewhere.
     private fun qualityFor(codec: String): Int = when (codec.trim().lowercase(Locale.ROOT)) {
         "flac" -> 100
         "aac", "m4a", "mp3", "mp4", "mp4-container" -> 60
@@ -872,15 +671,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         const val DOWNLOAD_BUDGET_MS = 26000L
         const val DURATION_LOOKUP_MS = 2200L
 
-        /**
-         * Lane order sent to main.js as the optional "laneOrder" setting. Fastest lanes first.
-         * HQ-first engines: Nalivy Neptune first (instant miss for other artists), then NetEase
-         * FLAC (~0.5-2 s), Deezer FLAC (Eclipse manifests), Arcod and Tido HQ (Tidal catalogue,
-         * Monochrome fallback); lossy rescue after them (JioSaavn ~0.5-1.5 s, NetEase,
-         * Deezer, YouTube Music, Tido), so no lossy lane uses the HQ budget before a FLAC answer.
-         * Lossy engines: JioSaavn AAC/MP3 (~0.5-1.5 s), NetEase 320, Deezer MP3 320,
-         * YouTube Music (Opus), Tido lossy.
-         */
         fun laneOrderFor(engine: String?): String {
             val e = engine.orEmpty().lowercase(Locale.ROOT)
             return if (e.contains("lossy") || e.contains("colibr"))
@@ -889,7 +679,6 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
                 "neptune,netease-hq,deezer-hq,arcod-hq,tido-hq,jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
         }
 
-        /** Echo stream_quality value -> Nalivy engine. Echo default is medium. */
         fun engineForEchoQuality(quality: String?): String = when (quality?.lowercase(Locale.ROOT)) {
             "highest" -> ENGINE_HQ
             "lowest" -> ENGINE_LOSSY
