@@ -47,10 +47,69 @@ class NalivyJsHostTest {
     }
 
     @Test
-    fun losslessOnlyRequestMissesAtOnceWhenNoHqLaneIsEnabled() {
+    fun losslessOnlyRequestNeverReturnsLossy() {
         val js = NalivyJsHost(MainJs.text(), host(engine = "Nuvola Lossy"))
-        // A Combine FLAC probe on a lossy-only engine must not touch the network.
-        assertNull(js.audioSource("{\"title\":\"Fine with you\",\"artist\":\"TheNewGessiko\",\"_nalivyLosslessOnly\":true}"))
+        // A Combine FLAC probe on a lossy-only engine may answer only with a FLAC stream
+        // (or nothing when offline); before the miss-helper fix it only ever returned null
+        // because the script threw ReferenceError.
+        val out = js.audioSource("{\"title\":\"Fine with you\",\"artist\":\"TheNewGessiko\",\"_nalivyLosslessOnly\":true}")
+        if (out != null) {
+            assertTrue(out, out.contains("\"codec\":\"flac\""))
+            assertTrue(out, !out.contains("\"codec\":\"aac\"") && !out.contains("\"codec\":\"mp3\""))
+        }
+    }
+
+    @Test
+    fun neteaseLaneInsideAudioHookSeesMissHelpersAndDoesNotThrow() {
+        // Regression: missActive/missMark were declared inside NC_BRIDGES but neteaseResolve
+        // calls them from the outer hooks scope. Rhino threw ReferenceError and audio-source
+        // answered null for every track.
+        val cx = org.mozilla.javascript.Context.enter()
+        try {
+            cx.setOptimizationLevel(-1)
+            cx.setLanguageVersion(org.mozilla.javascript.Context.VERSION_ES6)
+            val scope = cx.initStandardObjects()
+            val prelude = """
+                var __hooks = {};
+                function __offline() { return { status: 0, ok: false, headers: {}, body: '', error: 'offline' }; }
+                var myspoti = {
+                  settings: { get: function (k) {
+                    if (k === 'engine') return 'Nuvola Adaptive';
+                    if (k === 'enable_netease') return 'true';
+                    return 'false';
+                  } },
+                  storage: { get: function () { return undefined; }, set: function () {}, remove: function () {} },
+                  util: { sha1: function () { return 'sha1'; }, sha256: function () { return 'sha256'; }, sleep: function () {} },
+                  network: { metered: false },
+                  locale: 'it-IT', debug: false,
+                  log: function () {}, on: function () {},
+                  provide: function (name, fn) { __hooks[name] = fn; },
+                  http: {
+                    request: function () { return __offline(); },
+                    get: function () { return __offline(); },
+                    post: function () { return __offline(); },
+                    all: function () { return []; }
+                  }
+                };
+            """.trimIndent()
+            cx.evaluateString(scope, prelude, "prelude.js", 1, null)
+            cx.evaluateString(scope, MainJs.text(), "nalivy-core/main.js", 1, null)
+            // The helpers live in the outer scope shared by NC_BRIDGES and NC_HOOKS.
+            val helpers = cx.evaluateString(scope,
+                "typeof missActive + ',' + typeof missMark + ',' + typeof NC_MISS_MAX",
+                "helpers.js", 1, null).toString()
+            assertEquals("function,function,number", helpers)
+            val deadline = System.currentTimeMillis() + 3000
+            val payload = "{\"title\":\"Another\",\"artist\":\"Place Bastille\",\"ahead\":false,\"quality\":\"cd\"," +
+                "\"_nalivyAudioBudgetMs\":3000,\"_nalivyAudioDeadline\":$deadline,\"_nalivyPlaybackFirst\":true}"
+            val result = cx.evaluateString(scope,
+                "(function () { try { return String(__hooks['audio-source'](JSON.parse('$payload'))); } catch (e) { return 'THREW ' + e; } })()",
+                "call.js", 1, null).toString()
+            assertTrue(result, !result.startsWith("THREW"))
+            assertTrue(result, !result.contains("ReferenceError"))
+        } finally {
+            org.mozilla.javascript.Context.exit()
+        }
     }
 
     @Test

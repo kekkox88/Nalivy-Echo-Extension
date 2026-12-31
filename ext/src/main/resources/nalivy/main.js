@@ -4851,7 +4851,6 @@ var NC_BRIDGES = (function () {
     // A caller (Nalivy Combine quality probe) can ask for FLAC only: no lossy reserve, no
     // lossy rescue, full budget on the HQ lanes. Other callers keep the normal lane race.
     var losslessOnly = track._nalivyLosslessOnly === true;
-    NC_DIAG.clear();
 
     // Smart Queue (Gastone): ahead calls are the pre-fetch of the next queue songs.
     // When Smart Queue is off, the next song is only resolved when it really plays.
@@ -4863,16 +4862,6 @@ var NC_BRIDGES = (function () {
     // A refresh (the player refused the previous address) must never get the same URL.
     var cached = track._nalivyRefresh === true ? null : NC_CACHE.get(track, engine.key);
     if (cached && losslessOnly && String(cached.codec || '') !== 'flac') cached = null;
-
-    // Smart Queue (Gastone): ahead calls are the pre-fetch of the next queue songs.
-    // When Smart Queue is off, the next song is only resolved when it really plays.
-    // Colibrì (data saver) never speculates early; it only accepts the call near the
-    // end of the song (flag _nalivyJustInTime from the player).
-    if (ahead && !NC_QUEUE.allowAhead()) return null;
-    if (ahead && engine.saveData && track._nalivyJustInTime !== true) return null;
-
-    // A refresh (the player refused the previous address) must never get the same URL.
-    var cached = track._nalivyRefresh === true ? null : NC_CACHE.get(track, engine.key);
     if (cached) {
       NC_DEV_WRITE('[NC-CACHE] hit engine=' + engine.key + ' ahead=' + ahead + ' left_ms=' + cached.expiresInMs);
       NC_DEV_WRITE('[NC-DIAG] engine=' + engine.key + ' ahead=' + ahead + ' result=cache');
