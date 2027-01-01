@@ -1,11 +1,12 @@
 # Nalivy Core — Echo Neptune extension
 
 Audio source extension for **Echo Neptune** (and Echo). It runs the Nalivy Core script
-(`main.js` 1.3.52, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
+(`main.js` 1.3.60, the same code used by Nalivy Modular Edition) on Rhino (JavaScript
 engine) and exposes its approved sources:
 
 - Deezer (HQ FLAC / lossy MP3 320, Eclipse personal manifests)
 - Arcod (HQ FLAC, public server arcod.xyz, quality 27 then 7)
+- Stash Tidal (HQ FLAC DASH up to 24/96 and lossy AAC 320, community relay; needs `hmacSha256` and `base64Encode` in the host)
 - Tido (HQ FLAC / lossy AAC, Tidal catalogue, with Monochrome fallback)
 - NetEase (HQ FLAC / lossy AAC-MP3)
 - JioSaavn (lossy AAC/MP3)
@@ -143,7 +144,7 @@ by Echo Neptune. The value points to `icon.png` in this public repository.
   Stream Quality pick the engine. highest = Nuvola HQ, medium = Nuvola Adaptive,
   lowest = Nuvola Lossy. On Wi-Fi the unmetered value wins when it is not "off".
 - Song cache
-- One switch per source (Deezer, Tido, NetEase, JioSaavn, YouTube Music), all on by default.
+- One switch per source (Deezer, Arcod, Stash Tidal, Tido, NetEase, JioSaavn, YouTube Music), all on by default.
   Tido also falls back to Monochrome (Tidal catalogue) and NetEase/Meting. YouTube Video is off:
   Echo Neptune has no pipe extractor.
 - Debug log

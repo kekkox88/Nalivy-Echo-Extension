@@ -132,6 +132,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         SettingSwitch("First Available", "firstAvailable", "Chiede una fonte di riserva solo se serve: nessuna ricerca parallela (i fallback Tido partono solo se la prima richiesta non trova nulla).", false),
         SettingSwitch("Deezer · HQ e lossy", "enable_deezer", "Usa Deezer (manifest personali Eclipse) per audio HQ (FLAC) e lossy (MP3 320).", true),
         SettingSwitch("Arcod · HQ FLAC", "enable_arcod", "Usa Arcod (arcod.xyz) per audio HQ (FLAC): prima qualità 27, poi 7.", true),
+        SettingSwitch("Stash Tidal · HQ FLAC e lossy AAC", "enable_stash", "Usa Stash Tidal (relay comunitario, 300 stream lossless al giorno) per HQ FLAC DASH fino a 24/96 e lossy AAC 320.", true),
         SettingSwitch("Tido · HQ e lossy", "enable_tido", "Usa Tido per audio HQ (FLAC) e lossy (AAC), con fallback Monochrome (catalogo Tidal) e NetEase/Meting.", true),
         SettingSwitch("NetEase · HQ e lossy", "enable_netease", "Usa NetEase per FLAC (HQ) e AAC/MP3 (lossy).", true),
         SettingSwitch("JioSaavn · lossy AAC/MP3", "enable_jiosaavn", "Usa JioSaavn per audio lossy AAC/MP3.", true),
@@ -170,7 +171,7 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
             "b63Profile" -> "default"
             "adaptiveSwitch" -> "true"
             "debugLogs" -> (s?.getBoolean("debugLogs") ?: false).toString()
-            "cacheSongs", "enable_deezer", "enable_arcod", "enable_tido", "enable_netease", "enable_jiosaavn", "enable_ytm" ->
+            "cacheSongs", "enable_deezer", "enable_arcod", "enable_stash", "enable_tido", "enable_netease", "enable_jiosaavn", "enable_ytm" ->
                 (s?.getBoolean(key) ?: true).toString()
             "firstAvailable" -> (s?.getBoolean("firstAvailable") ?: false).toString()
             "podcasts" -> (s?.getBoolean("podcasts") ?: true).toString()
@@ -691,9 +692,9 @@ class NalivyCoreExtension : ExtensionClient, SearchFeedClient, HomeFeedClient, L
         fun laneOrderFor(engine: String?): String {
             val e = engine.orEmpty().lowercase(Locale.ROOT)
             return if (e.contains("lossy") || e.contains("colibr"))
-                "jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
+                "jiosaavn,netease-lossy,stash-lossy,deezer-lossy,youtube,tido-lossy"
             else
-                "neptune,netease-hq,deezer-hq,arcod-hq,tido-hq,jiosaavn,netease-lossy,deezer-lossy,youtube,tido-lossy"
+                "neptune,netease-hq,deezer-hq,arcod-hq,stash-hq,tido-hq,jiosaavn,netease-lossy,stash-lossy,deezer-lossy,youtube,tido-lossy"
         }
 
         fun engineForEchoQuality(quality: String?): String = when (quality?.lowercase(Locale.ROOT)) {
